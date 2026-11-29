@@ -1,6 +1,6 @@
 # akli-infrastructure
 
-AWS CDK infrastructure for akli.dev. Manages static site hosting with S3, CloudFront, Route 53, and ACM.
+AWS CDK infrastructure for akli.dev. Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth and Recipe APIs, images.akli.dev, Route 53 and ACM.
 
 ## PRDs
 
@@ -14,15 +14,16 @@ Before implementing any new feature, check `docs/prds/` for a relevant PRD. If o
 
 ## Architecture
 
-Seven stacks deployed across regions:
+Ten stacks deployed across regions:
 
 - **CertificateStack** (us-east-1): Route 53 hosted zone + ACM certificates (CloudFront requires us-east-1)
-- **AkliInfrastructureStack** (eu-west-2): S3, CloudFront, Route 53 records, IAM users, Secrets Manager
+- **AkliInfrastructureStack** (eu-west-2): S3 buckets (site, Pokedex, Sandbox, Storybook), SSR Lambda, CloudFront, Route 53 records, the `cdk-github-actions` IAM user, Secrets Manager, GitHub OIDC provider and per-app deploy roles
 - **PokedexStack** (eu-west-2): DynamoDB table, HTTP API Gateway, Lambda handlers
 - **AuthStack** (eu-west-2): Cognito user pool, HTTP API Gateway, Lambda handlers, JWT authoriser, CloudWatch alarms
 - **RecipeStack** (eu-west-2): DynamoDB table, S3 image bucket, HTTP API Gateway, Lambda handlers (CRUD, image upload, image resizer), JWT authoriser
 - **ImagesStack** (eu-west-2): CloudFront distribution serving `images.akli.dev` from two origins: the recipe-images bucket under `recipes/*` and the site bucket under `blog/*`; origin 403s become 404s via an `errors/*` error page deployed to the recipe-images bucket
 - **ApiStack** (eu-west-2): CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, and Recipe APIs
+- **PokedexSiteStack**, **SandboxSiteStack**, **StorybookSiteStack** (eu-west-2): instances of the reusable `AppSiteStack` (`lib/app-site-stack.ts`), each a CloudFront distribution serving one app's bucket root on its own subdomain (pokedex., sandbox., storybook.akli.dev). New per-app subdomains follow this pattern
 
 Cross-region references are enabled so the main stack can consume the certificate.
 
@@ -39,4 +40,19 @@ Cross-region references are enabled so the main stack can consume the certificat
 - CI/CD via GitHub Actions on push to `main`
 - PRs run `cdk diff` to preview changes
 - Pushes deploy all stacks and invalidate the CloudFront cache
-- Two IAM users: `github-actions-deploy` (S3/CloudFront) and `cdk-github-actions` (CDK admin)
+- One IAM user, `cdk-github-actions` (CDK bootstrap and deploy), with its credentials in Secrets Manager
+- The app repos (`personal-website`, `pokedex`, `sand-box`, `akli-ui`) deploy through GitHub OIDC roles (`personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`), each trusting only its own repo on `main` and touching only its own bucket
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in this repo's GitHub Issues via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default triage vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

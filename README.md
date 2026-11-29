@@ -1,6 +1,6 @@
 # akli-infrastructure
 
-AWS CDK infrastructure for [akli.dev](https://akli.dev). Manages static site hosting with S3, CloudFront, Route 53, and ACM.
+AWS CDK infrastructure for [akli.dev](https://akli.dev). Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth and Recipe APIs, images.akli.dev, Route 53 and ACM.
 
 ## Architecture
 
