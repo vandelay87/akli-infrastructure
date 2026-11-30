@@ -11,8 +11,8 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from 
 const client = DynamoDBDocumentClient.from(new DynamoDBClient({}))
 const TABLE_NAME = process.env.TABLE_NAME ?? ''
 
-export const BOARD = 'all'
-export const DISTANCE_INDEX = 'by-distance'
+const BOARD = 'all'
+const DISTANCE_INDEX = 'by-distance'
 
 /** An entry as stored. The design and throw never leave the server. */
 export interface StoredEntry {

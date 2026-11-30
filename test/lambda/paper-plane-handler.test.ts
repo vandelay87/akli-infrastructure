@@ -120,6 +120,8 @@ describe('Paper Plane Lambda handler', () => {
       ['too-long', 'abcdefghijklmnopq', 'Names must be at most 16 characters.'],
       ['invalid-characters', 'Ace!', 'Names may only use letters, numbers, spaces, hyphens and underscores.'],
       ['invalid-characters', 'Pilot<script>', 'Names may only use letters, numbers, spaces, hyphens and underscores.'],
+      // Cyrillic а and с look like Latin a and c, and would dodge the block list
+      ['invalid-characters', 'big саt shіt', 'Names may only use letters, numbers, spaces, hyphens and underscores.'],
       ['blocked', 'Big Shit', 'That name is not allowed.'],
       ['blocked', 'f_u-c k', 'That name is not allowed.'],
       ['missing', undefined, 'Choose a display name.'],

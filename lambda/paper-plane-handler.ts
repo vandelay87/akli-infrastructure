@@ -24,6 +24,9 @@ function json(statusCode: number, body: unknown): APIGatewayProxyStructuredResul
   return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
+const invalidRequest = () => json(400, { error: 'invalid-request', message: 'Request body must be a JSON object.' })
+const invalidName = ({ reason, message }: { reason: string; message: string }) =>
+  json(400, { error: 'invalid-name', reason, message })
 const invalidPlayer = () => json(400, { error: 'invalid-player', message: 'Player ID must be a UUID.' })
 const noEntry = () => json(404, { error: 'no-entry', message: 'This player has no leaderboard entry yet.' })
 
@@ -66,7 +69,7 @@ function asThrow(value: unknown): Throw | undefined {
 
 async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const body = parseBody(event)
-  if (!body) return json(400, { error: 'invalid-request', message: 'Request body must be a JSON object.' })
+  if (!body) return invalidRequest()
 
   if (body.simulationVersion !== SIMULATION_VERSION) {
     return json(409, {
@@ -94,7 +97,7 @@ async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
   }
 
   const name = checkDisplayName(body.displayName)
-  if (!name.valid) return json(400, { error: 'invalid-name', reason: name.reason, message: name.message })
+  if (!name.valid) return invalidName(name)
 
   // The distance is always the server's own: anything the client claims is ignored.
   const { distance } = simulateFlight(design, thrown, CALM_CONDITIONS)
@@ -121,10 +124,10 @@ async function rename(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
   if (!isPlayerId(playerId)) return invalidPlayer()
 
   const body = parseBody(event)
-  if (!body) return json(400, { error: 'invalid-request', message: 'Request body must be a JSON object.' })
+  if (!body) return invalidRequest()
 
   const name = checkDisplayName(body.displayName)
-  if (!name.valid) return json(400, { error: 'invalid-name', reason: name.reason, message: name.message })
+  if (!name.valid) return invalidName(name)
 
   const renamed = await renameEntry(playerId, name.name, new Date().toISOString())
   if (!renamed) return noEntry()

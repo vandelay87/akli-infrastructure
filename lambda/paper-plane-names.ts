@@ -12,7 +12,8 @@ export type NameCheck =
 
 const MIN_LENGTH = 3
 const MAX_LENGTH = 16
-const ALLOWED = /^[\p{L}\p{N} _-]+$/u
+// ASCII only: other scripts' look-alike letters would slip past the block list.
+const ALLOWED = /^[A-Za-z0-9 _-]+$/
 
 /**
  * Blocked wherever they appear, once separators are removed and common
@@ -52,8 +53,7 @@ export function checkDisplayName(input: unknown): NameCheck {
     return { valid: false, reason: 'missing', message: 'Choose a display name.' }
   }
   const name = input.trim()
-  // Count code points, so a name in another script is not over-counted.
-  const length = [...name].length
+  const length = name.length
   if (length < MIN_LENGTH) {
     return { valid: false, reason: 'too-short', message: `Names must be at least ${MIN_LENGTH} characters.` }
   }
