@@ -1,0 +1,130 @@
+import * as cdk from 'aws-cdk-lib'
+import { Match, Template } from 'aws-cdk-lib/assertions'
+import { PaperPlaneStack } from '../lib/paper-plane-stack'
+
+function createTestStack(): Template {
+  const app = new cdk.App()
+
+  cdk.Tags.of(app).add('Owner', 'Akli')
+  cdk.Tags.of(app).add('CostCenter', 'PaperPlane')
+
+  const stack = new PaperPlaneStack(app, 'TestPaperPlaneStack', {
+    env: { account: '123456789012', region: 'eu-west-2' },
+    tags: {
+      Project: 'paper-plane',
+      Environment: 'production',
+      ManagedBy: 'cdk',
+    },
+  })
+
+  return Template.fromStack(stack)
+}
+
+describe('PaperPlaneStack', () => {
+  let template: Template
+
+  beforeAll(() => {
+    template = createTestStack()
+  })
+
+  describe('DynamoDB table', () => {
+    it('creates a table named paper-plane-entries keyed by player ID alone', () => {
+      template.hasResourceProperties('AWS::DynamoDB::Table', {
+        TableName: 'paper-plane-entries',
+        KeySchema: Match.exact([{ AttributeName: 'playerId', KeyType: 'HASH' }]),
+        BillingMode: 'PAY_PER_REQUEST',
+      })
+    })
+
+    it('orders the board by distance through a by-distance index', () => {
+      template.hasResourceProperties('AWS::DynamoDB::Table', {
+        AttributeDefinitions: Match.arrayWith([
+          { AttributeName: 'board', AttributeType: 'S' },
+          { AttributeName: 'distance', AttributeType: 'N' },
+        ]),
+        GlobalSecondaryIndexes: [
+          Match.objectLike({
+            IndexName: 'by-distance',
+            KeySchema: [
+              { AttributeName: 'board', KeyType: 'HASH' },
+              { AttributeName: 'distance', KeyType: 'RANGE' },
+            ],
+          }),
+        ],
+      })
+    })
+
+    it('keeps the table, and its point-in-time backups, if the stack goes', () => {
+      template.hasResource('AWS::DynamoDB::Table', {
+        DeletionPolicy: 'Retain',
+        Properties: Match.objectLike({
+          PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+        }),
+      })
+    })
+  })
+
+  describe('Lambda function', () => {
+    it('runs the handler on Node.js 22 with 256 MB and a 10 second timeout', () => {
+      template.hasResourceProperties('AWS::Lambda::Function', {
+        Runtime: 'nodejs22.x',
+        MemorySize: 256,
+        Timeout: 10,
+        Environment: { Variables: { TABLE_NAME: Match.anyValue() } },
+      })
+    })
+
+    it('grants read and write on the table only, not a wildcard', () => {
+      template.hasResourceProperties('AWS::IAM::Policy', {
+        PolicyDocument: {
+          Statement: Match.arrayWith([
+            Match.objectLike({
+              Action: Match.arrayWith(['dynamodb:Query', 'dynamodb:GetItem', 'dynamodb:UpdateItem']),
+              Effect: 'Allow',
+              Resource: Match.not('*'),
+            }),
+          ]),
+        },
+      })
+    })
+  })
+
+  describe('HTTP API Gateway', () => {
+    it('creates an HTTP API allowing plane.akli.dev to GET, POST and PUT', () => {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Api', {
+        ProtocolType: 'HTTP',
+        CorsConfiguration: Match.objectLike({
+          AllowOrigins: ['https://plane.akli.dev'],
+          AllowMethods: Match.arrayWith(['GET', 'POST', 'PUT']),
+          AllowHeaders: ['Content-Type'],
+        }),
+      })
+    })
+
+    it.each([
+      'POST /paper-plane/submissions',
+      'PUT /paper-plane/players/{playerId}/name',
+      'GET /paper-plane/players/{playerId}',
+    ])('has a %s route', (routeKey) => {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey })
+    })
+
+    it('exports the API URL as a CloudFormation output', () => {
+      template.hasOutput('PaperPlaneApiUrl', {})
+    })
+  })
+
+  describe('Tags', () => {
+    it.each([
+      ['Owner', 'Akli'],
+      ['CostCenter', 'PaperPlane'],
+      ['Project', 'paper-plane'],
+      ['Environment', 'production'],
+      ['ManagedBy', 'cdk'],
+    ])('tags the table with %s=%s', (Key, Value) => {
+      template.hasResourceProperties('AWS::DynamoDB::Table', {
+        Tags: Match.arrayWith([Match.objectLike({ Key, Value })]),
+      })
+    })
+  })
+})

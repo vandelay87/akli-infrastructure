@@ -7,6 +7,7 @@ import { AppSiteStack } from '../lib/app-site-stack';
 import { AuthStack } from '../lib/auth-stack';
 import { CertificateStack } from '../lib/certificate-stack';
 import { ImagesStack } from '../lib/images-stack';
+import { PaperPlaneStack } from '../lib/paper-plane-stack';
 import { PokedexStack } from '../lib/pokedex-stack';
 import { RecipeStack } from '../lib/recipe-stack';
 
@@ -47,6 +48,17 @@ const pokedexStack = new PokedexStack(app, 'PokedexStack', {
 
   tags: {
     Project: 'pokedex',
+    Environment: 'production',
+    ManagedBy: 'cdk',
+  },
+});
+
+const paperPlaneStack = new PaperPlaneStack(app, 'PaperPlaneStack', {
+  env: { account, region: 'eu-west-2' },
+  description: 'Paper Plane leaderboard backend (DynamoDB, Lambda, API Gateway)',
+  terminationProtection: true,
+  tags: {
+    Project: 'paper-plane',
     Environment: 'production',
     ManagedBy: 'cdk',
   },
@@ -171,6 +183,7 @@ new ApiStack(app, 'ApiStack', {
   pokedexApiUrl: pokedexStack.httpApi.apiEndpoint,
   authApiUrl: authStack.httpApi.apiEndpoint,
   recipeApiUrl: recipeStack.httpApi.apiEndpoint,
+  paperPlaneApiUrl: paperPlaneStack.httpApi.apiEndpoint,
   description: 'Shared API infrastructure for api.akli.dev with CloudFront',
 
   tags: {

@@ -1,6 +1,6 @@
 # akli-infrastructure
 
-AWS CDK infrastructure for akli.dev. Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth and Recipe APIs, images.akli.dev, Route 53 and ACM.
+AWS CDK infrastructure for akli.dev. Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth, Recipe and Paper Plane APIs, images.akli.dev, Route 53 and ACM.
 
 ## PRDs
 
@@ -14,15 +14,16 @@ Before implementing any new feature, check `docs/prds/` for a relevant PRD. If o
 
 ## Architecture
 
-Eleven stacks deployed across regions:
+Twelve stacks deployed across regions:
 
 - **CertificateStack** (us-east-1): Route 53 hosted zone + ACM certificates (CloudFront requires us-east-1)
 - **AkliInfrastructureStack** (eu-west-2): S3 buckets (site, Pokedex, Sandbox, Storybook, PaperPlane), SSR Lambda, CloudFront, Route 53 records, the `cdk-github-actions` IAM user, Secrets Manager, GitHub OIDC provider and per-app deploy roles
 - **PokedexStack** (eu-west-2): DynamoDB table, HTTP API Gateway, Lambda handlers
+- **PaperPlaneStack** (eu-west-2): DynamoDB table (one leaderboard entry per player, `by-distance` index), HTTP API Gateway, Lambda handler that re-runs the flight simulation from `@akli-dev/paper-plane` (pinned to an exact version)
 - **AuthStack** (eu-west-2): Cognito user pool, HTTP API Gateway, Lambda handlers, JWT authoriser, CloudWatch alarms
 - **RecipeStack** (eu-west-2): DynamoDB table, S3 image bucket, HTTP API Gateway, Lambda handlers (CRUD, image upload, image resizer), JWT authoriser
 - **ImagesStack** (eu-west-2): CloudFront distribution serving `images.akli.dev` from two origins: the recipe-images bucket under `recipes/*` and the site bucket under `blog/*`; origin 403s become 404s via an `errors/*` error page deployed to the recipe-images bucket
-- **ApiStack** (eu-west-2): CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, and Recipe APIs
+- **ApiStack** (eu-west-2): CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs
 - **PokedexSiteStack**, **SandboxSiteStack**, **StorybookSiteStack**, **PaperPlaneSiteStack** (eu-west-2): instances of the reusable `AppSiteStack` (`lib/app-site-stack.ts`), each a CloudFront distribution serving one app's bucket root on its own subdomain (pokedex., sandbox., storybook., plane.akli.dev). New per-app subdomains follow this pattern
 
 Cross-region references are enabled so the main stack can consume the certificate.

@@ -17,6 +17,7 @@ interface ApiStackProps extends StackProps {
   pokedexApiUrl: string
   authApiUrl: string
   recipeApiUrl: string
+  paperPlaneApiUrl: string
 }
 
 /**
@@ -28,7 +29,7 @@ export class ApiStack extends Stack {
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props)
 
-    const { hostedZone, apiCertificate, pokedexApiUrl, authApiUrl, recipeApiUrl } = props
+    const { hostedZone, apiCertificate, pokedexApiUrl, authApiUrl, recipeApiUrl, paperPlaneApiUrl } = props
 
     // Extract the domain from the API Gateway URL (strip "https://")
     const pokedexApiDomain = Fn.select(2, Fn.split('/', pokedexApiUrl))
@@ -48,6 +49,13 @@ export class ApiStack extends Stack {
     const recipeApiDomain = Fn.select(2, Fn.split('/', recipeApiUrl))
 
     const recipeOrigin = new origins.HttpOrigin(recipeApiDomain, {
+      protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+    })
+
+    // Paper Plane leaderboard API origin
+    const paperPlaneApiDomain = Fn.select(2, Fn.split('/', paperPlaneApiUrl))
+
+    const paperPlaneOrigin = new origins.HttpOrigin(paperPlaneApiDomain, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
     })
 
@@ -120,6 +128,17 @@ export class ApiStack extends Stack {
         },
         '/recipes/*': {
           origin: recipeOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy: securityHeadersPolicy,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          compress: true,
+        },
+        // Submissions and renames write, and a player's entry changes with
+        // every new best, so nothing here is cached
+        '/paper-plane/*': {
+          origin: paperPlaneOrigin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,

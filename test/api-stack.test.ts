@@ -31,6 +31,7 @@ function createTestStack(): Template {
     pokedexApiUrl: 'https://abc123.execute-api.eu-west-2.amazonaws.com',
     authApiUrl: 'https://xyz789.execute-api.eu-west-2.amazonaws.com',
     recipeApiUrl: 'https://recipe123.execute-api.eu-west-2.amazonaws.com',
+    paperPlaneApiUrl: 'https://plane456.execute-api.eu-west-2.amazonaws.com',
     tags: {
       Project: 'akli-api',
       Environment: 'production',
@@ -226,6 +227,39 @@ describe('ApiStack', () => {
             Match.objectLike({
               PathPattern: '/recipes/*',
               OriginRequestPolicyId: Match.anyValue(),
+            }),
+          ]),
+        }),
+      })
+    })
+
+    it('has the Paper Plane API Gateway as an origin', () => {
+      template.hasResourceProperties('AWS::CloudFront::Distribution', {
+        DistributionConfig: Match.objectLike({
+          Origins: Match.arrayWith([
+            Match.objectLike({
+              DomainName: 'plane456.execute-api.eu-west-2.amazonaws.com',
+              CustomOriginConfig: Match.objectLike({
+                OriginProtocolPolicy: 'https-only',
+              }),
+            }),
+          ]),
+        }),
+      })
+    })
+
+    it('routes /paper-plane/* to the Paper Plane API uncached, for every method, forwarding viewer headers', () => {
+      template.hasResourceProperties('AWS::CloudFront::Distribution', {
+        DistributionConfig: Match.objectLike({
+          CacheBehaviors: Match.arrayWith([
+            Match.objectLike({
+              PathPattern: '/paper-plane/*',
+              // Managed CachingDisabled and AllViewerExceptHostHeader policies
+              CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
+              OriginRequestPolicyId: 'b689b0a8-53d0-40ab-baf2-68738e2966ac',
+              AllowedMethods: ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
+              ResponseHeadersPolicyId: Match.anyValue(),
+              ViewerProtocolPolicy: 'redirect-to-https',
             }),
           ]),
         }),
