@@ -144,15 +144,16 @@ describe('AkliInfrastructureStack', () => {
     })
   })
 
-  describe('Per-app dedicated S3 buckets (Pokedex, Sandbox, Storybook)', () => {
+  describe('Per-app dedicated S3 buckets (Pokedex, Sandbox, Storybook, PaperPlane)', () => {
     const dedicatedBuckets = [
       { app: 'Pokedex', idPrefix: 'PokedexBucket' },
       { app: 'Sandbox', idPrefix: 'SandboxBucket' },
       { app: 'Storybook', idPrefix: 'StorybookBucket' },
+      { app: 'PaperPlane', idPrefix: 'PaperPlaneBucket' },
     ]
 
-    it('creates exactly four S3 buckets in total (Site, Pokedex, Sandbox, Storybook)', () => {
-      template.resourceCountIs('AWS::S3::Bucket', 4)
+    it('creates exactly five S3 buckets in total (Site, Pokedex, Sandbox, Storybook, PaperPlane)', () => {
+      template.resourceCountIs('AWS::S3::Bucket', 5)
     })
 
     describe.each(dedicatedBuckets)('$app bucket', ({ idPrefix }) => {
@@ -545,6 +546,15 @@ describe('AkliInfrastructureStack', () => {
         // from StorybookSiteStack once that stack exists (#239), not here.
         sharedDistributionInvalidation: false,
       },
+      {
+        roleLogicalIdPrefix: 'PaperPlaneDeployRole',
+        // ID-embedded sub, verified via the repo's OIDC customization endpoint (#284)
+        sub: 'repo:vandelay87@20014244/paper-plane@1476562557:ref:refs/heads/main',
+        bucketLogicalIdPrefix: 'PaperPlaneBucket',
+        hasLambdaAccess: false,
+        // Granted on PaperPlaneSiteStack's own distribution instead
+        sharedDistributionInvalidation: false,
+      },
     ] as const
 
     describe.each(DEPLOY_APPS)('$roleLogicalIdPrefix', ({ roleLogicalIdPrefix, sub, bucketLogicalIdPrefix, hasLambdaAccess, sharedDistributionInvalidation }) => {
@@ -562,6 +572,14 @@ describe('AkliInfrastructureStack', () => {
 
         expect(scopedConditions['token.actions.githubusercontent.com:aud']).toBe('sts.amazonaws.com')
         expect(scopedConditions['token.actions.githubusercontent.com:sub']).toBe(sub)
+      })
+
+      it(`exposes its ARN as the ${roleLogicalIdPrefix}Arn output for the app's deploy workflow`, () => {
+        const [roleLogicalId] = findResourceEntryByLogicalIdPrefix(template, 'AWS::IAM::Role', roleLogicalIdPrefix)
+
+        template.hasOutput(`${roleLogicalIdPrefix}Arn`, {
+          Value: { 'Fn::GetAtt': [roleLogicalId, 'Arn'] },
+        })
       })
 
       it(`grants S3 access scoped only to its own bucket (${bucketLogicalIdPrefix})`, () => {

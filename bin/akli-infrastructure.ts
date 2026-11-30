@@ -146,6 +146,23 @@ new AppSiteStack(app, 'StorybookSiteStack', {
   },
 })
 
+new AppSiteStack(app, 'PaperPlaneSiteStack', {
+  env: { account, region: 'eu-west-2' },
+  crossRegionReferences: true,
+  appName: 'PaperPlane',
+  recordName: 'plane',
+  hostedZone: certStack.hostedZone,
+  certificate: certStack.paperPlaneCertificate,
+  bucket: akliInfrastructureStack.paperPlaneBucket,
+  deployRole: akliInfrastructureStack.paperPlaneDeployRole,
+  description: 'CloudFront distribution for plane.akli.dev',
+  tags: {
+    Project: 'akli-paper-plane',
+    Environment: 'production',
+    ManagedBy: 'cdk',
+  },
+})
+
 new ApiStack(app, 'ApiStack', {
   env: { account, region: 'eu-west-2' },
   crossRegionReferences: true,
