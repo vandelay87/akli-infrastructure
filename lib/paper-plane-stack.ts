@@ -1,0 +1,93 @@
+import * as path from 'path'
+import type { StackProps } from 'aws-cdk-lib'
+import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib'
+import { CorsHttpMethod, HttpApi, HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2'
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations'
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb'
+import * as lambda from 'aws-cdk-lib/aws-lambda'
+import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
+import type { Construct } from 'constructs'
+import { applyStackTags } from './utils'
+
+/**
+ * Backend for the Paper Plane leaderboard (plane.akli.dev): one entry per
+ * player, scored by re-running the flight simulation from
+ * `@akli-dev/paper-plane` on the server. `ApiStack` serves it under
+ * api.akli.dev/paper-plane/*.
+ */
+export class PaperPlaneStack extends Stack {
+  public readonly httpApi: HttpApi
+
+  constructor(scope: Construct, id: string, props?: StackProps) {
+    super(scope, id, props)
+
+    const table = new dynamodb.Table(this, 'EntriesTable', {
+      tableName: 'paper-plane-entries',
+      partitionKey: { name: 'playerId', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: RemovalPolicy.RETAIN,
+    })
+
+    // Every entry shares one `board` value, so this index holds the whole
+    // board sorted by distance: top-N, paging and rank counts. It carries
+    // only public fields, never the stored design or throw.
+    table.addGlobalSecondaryIndex({
+      indexName: 'by-distance',
+      partitionKey: { name: 'board', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'distance', type: dynamodb.AttributeType.NUMBER },
+      projectionType: dynamodb.ProjectionType.INCLUDE,
+      nonKeyAttributes: ['displayName', 'silhouette'],
+    })
+
+    const leaderboardFunction = new NodejsFunction(this, 'LeaderboardHandler', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      memorySize: 256,
+      timeout: Duration.seconds(10),
+      entry: path.join(__dirname, '..', 'lambda', 'paper-plane-handler.ts'),
+      handler: 'handler',
+      environment: {
+        TABLE_NAME: table.tableName,
+      },
+    })
+
+    table.grantReadWriteData(leaderboardFunction)
+
+    const integration = new HttpLambdaIntegration('LeaderboardIntegration', leaderboardFunction)
+
+    this.httpApi = new HttpApi(this, 'PaperPlaneHttpApi', {
+      apiName: 'paper-plane-api',
+      description: 'HTTP API Gateway for the Paper Plane leaderboard',
+      corsPreflight: {
+        allowOrigins: ['https://plane.akli.dev'],
+        allowMethods: [CorsHttpMethod.GET, CorsHttpMethod.POST, CorsHttpMethod.PUT],
+        allowHeaders: ['Content-Type'],
+      },
+    })
+
+    this.httpApi.addRoutes({
+      path: '/paper-plane/submissions',
+      methods: [HttpMethod.POST],
+      integration,
+    })
+
+    this.httpApi.addRoutes({
+      path: '/paper-plane/players/{playerId}',
+      methods: [HttpMethod.GET],
+      integration,
+    })
+
+    this.httpApi.addRoutes({
+      path: '/paper-plane/players/{playerId}/name',
+      methods: [HttpMethod.PUT],
+      integration,
+    })
+
+    new CfnOutput(this, 'PaperPlaneApiUrl', {
+      value: this.httpApi.apiEndpoint,
+      description: 'Paper Plane HTTP API Gateway endpoint URL',
+    })
+
+    applyStackTags(this, props)
+  }
+}

@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@akli-dev/paper-plane':
+        specifier: 0.2.0
+        version: 0.2.0
       '@aws-sdk/client-secrets-manager':
         specifier: ^3.1118.0
         version: 3.1118.0
@@ -92,6 +95,9 @@ importers:
         version: 8.68.0(eslint@10.9.1)(typescript@6.0.3)
 
 packages:
+
+  '@akli-dev/paper-plane@0.2.0':
+    resolution: {integrity: sha512-snUqpfJ1wNpFObqxNAr70wEYEOvtEfjGIihxzpJfuc+80NE2nit9NrmB8qn6/xOHPbCpMYIUIdszMkQNJHSLGg==}
 
   '@aws-cdk/asset-awscli-v1@2.2.292':
     resolution: {integrity: sha512-d4aMFsAFj19FtxVyw8IzlUKv5Zu4sIvgnEjI2IU6IWBJgVbJ4aFnadANqYa+6MwB1CQbGOg0jh8WE77M+Nb/9A==}
@@ -2884,6 +2890,8 @@ packages:
     engines: {node: '>=10'}
 
 snapshots:
+
+  '@akli-dev/paper-plane@0.2.0': {}
 
   '@aws-cdk/asset-awscli-v1@2.2.292': {}
 
