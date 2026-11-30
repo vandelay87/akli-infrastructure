@@ -9,6 +9,7 @@ const SUBDOMAIN_CERT_DOMAINS = [
   'pokedex.akli.dev',
   'sandbox.akli.dev',
   'storybook.akli.dev',
+  'plane.akli.dev',
 ]
 const ALL_CERT_DOMAINS = [SITE_DOMAIN, ...SUBDOMAIN_CERT_DOMAINS]
 
@@ -52,7 +53,7 @@ describe('CertificateStack', () => {
   })
 
   describe('Certificate count', () => {
-    it(`synthesises exactly ${ALL_CERT_DOMAINS.length} ACM certificates (Site, Api, Images, Pokedex, Sandbox, Storybook)`, () => {
+    it(`synthesises exactly ${ALL_CERT_DOMAINS.length} ACM certificates (Site, Api, Images, Pokedex, Sandbox, Storybook, PaperPlane)`, () => {
       template.resourceCountIs('AWS::CertificateManager::Certificate', ALL_CERT_DOMAINS.length)
     })
   })
