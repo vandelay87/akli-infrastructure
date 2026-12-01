@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Design, Silhouette, Throw } from '@akli-dev/paper-plane'
+import { SHOULDER_HEIGHT } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 
@@ -81,9 +82,15 @@ export async function putIfBest(best: NewBest): Promise<boolean> {
   }
 }
 
+/**
+ * The player's entry. A throw stored before release heights existed reads as
+ * thrown from the shoulder.
+ */
 export async function getEntry(playerId: string): Promise<StoredEntry | undefined> {
   const result = await client.send(new GetCommand({ TableName: TABLE_NAME, Key: { playerId } }))
-  return result.Item as StoredEntry | undefined
+  const item = result.Item as StoredEntry | undefined
+  if (!item?.throw) return item
+  return { ...item, throw: { ...item.throw, releaseHeight: item.throw.releaseHeight ?? SHOULDER_HEIGHT } }
 }
 
 /**

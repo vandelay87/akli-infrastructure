@@ -19,7 +19,7 @@ process.env.TABLE_NAME = 'test-paper-plane-entries'
 import { handler } from '../../lambda/paper-plane-handler'
 
 const PLAYER_ID = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b'
-const SERVER_VERSION = 1
+const SERVER_VERSION = 2
 
 // A rectangular half-wing: 100 mm out from the body, 80 mm chord.
 const validDesign = {
@@ -34,12 +34,12 @@ const validDesign = {
   wingtipFold: 0,
 }
 
-const validThrow = { angle: 10, power: 60 }
+const validThrow = { angle: 10, power: 60, releaseHeight: 140 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** The fields an entry keeps private: none may appear in a read response. */
-const PRIVATE_FIELDS = ['playerId', 'design', 'noseFolds', 'elevatorBend', 'wingtipFold', 'throw', 'angle', 'power']
+const PRIVATE_FIELDS = ['playerId', 'design', 'noseFolds', 'elevatorBend', 'wingtipFold', 'throw', 'angle', 'power', 'releaseHeight']
 
 function makeEvent(routeKey: string, overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
   const [method, path] = routeKey.split(' ')
@@ -190,6 +190,33 @@ describe('Paper Plane Lambda handler', () => {
       expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0)
     })
 
+    it.each([[50], [140], [220]])('accepts a release height of %i cm and stores only the throw fields', async (releaseHeight) => {
+      ddbMock.on(UpdateCommand).resolves({})
+      ddbMock.on(QueryCommand).resolves({ Count: 0 })
+
+      const result = await handler(submitEvent(submission({ throw: { ...validThrow, releaseHeight, spin: 3 } })))
+
+      expect(result.statusCode).toBe(200)
+      const [update] = ddbMock.commandCalls(UpdateCommand)
+      expect(update.args[0].input.ExpressionAttributeValues?.[':throw']).toEqual({ angle: 10, power: 60, releaseHeight })
+    })
+
+    it('stores a different distance for the same design and angle thrown from different heights', async () => {
+      ddbMock.on(UpdateCommand).resolves({})
+      ddbMock.on(QueryCommand).resolves({ Count: 0 })
+
+      for (const releaseHeight of [50, 140, 220]) {
+        await handler(submitEvent(submission({ throw: { ...validThrow, releaseHeight } })))
+      }
+
+      const stored = ddbMock
+        .commandCalls(UpdateCommand)
+        .map((call) => call.args[0].input.ExpressionAttributeValues?.[':distance'] as number)
+      expect(new Set(stored).size).toBe(3)
+      // A shoulder-height release flies further than a crouch.
+      expect(stored[1]).toBeGreaterThan(stored[0])
+    })
+
     it('stores a new best using the distance it simulates itself, ignoring any distance the client claims', async () => {
       ddbMock.on(UpdateCommand).resolves({})
       ddbMock.on(QueryCommand).resolves({ Count: 4 })
@@ -266,17 +293,27 @@ describe('Paper Plane Lambda handler', () => {
     })
 
     it.each([
-      ['an angle off the half-degree grid', { angle: 10.25, power: 60 }],
-      ['an angle above 60°', { angle: 60.5, power: 60 }],
-      ['an angle below -30°', { angle: -30.5, power: 60 }],
-      ['a fractional power', { angle: 10, power: 60.5 }],
-      ['a power above 100%', { angle: 10, power: 101 }],
+      ['an angle off the half-degree grid', { ...validThrow, angle: 10.25 }],
+      ['an angle above 60°', { ...validThrow, angle: 60.5 }],
+      ['an angle below -30°', { ...validThrow, angle: -30.5 }],
+      ['a fractional power', { ...validThrow, power: 60.5 }],
+      ['a power above 100%', { ...validThrow, power: 101 }],
+      ['a missing release height', { angle: 10, power: 60 }],
+      ['a fractional release height', { ...validThrow, releaseHeight: 140.5 }],
+      ['a release height below 50 cm', { ...validThrow, releaseHeight: 49 }],
+      ['a release height above 220 cm', { ...validThrow, releaseHeight: 221 }],
+      ['a release height that is not a number', { ...validThrow, releaseHeight: '140' }],
       ['a missing throw', undefined],
     ])('rejects %s', async (_label, thrown) => {
       const result = await handler(submitEvent(submission({ throw: thrown })))
 
       expect(result.statusCode).toBe(400)
-      expect(bodyOf(result).error).toBe('invalid-throw')
+      expect(bodyOf(result)).toEqual({
+        error: 'invalid-throw',
+        message:
+          'Throws need an angle from -30° to 60° in 0.5° steps, a power from 0 to 100 in 1% steps ' +
+          'and a release height from 50 to 220 cm in whole centimetres.',
+      })
       expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
     })
 
@@ -604,6 +641,29 @@ describe('Paper Plane Lambda handler', () => {
       for (const field of [...PRIVATE_FIELDS, PLAYER_ID]) {
         expect(result.body).not.toContain(field)
       }
+    })
+
+    it('flies a throw stored before release heights existed from the shoulder, 140 cm', async () => {
+      const { releaseHeight: _, ...oldThrow } = validThrow
+      const fromShoulder = simulateFlight(validDesign, { ...oldThrow, releaseHeight: 140 }, CALM_CONDITIONS)
+      serveTable([
+        {
+          playerId: PLAYER_ID,
+          entryId: ENTRY_ID,
+          board: 'all',
+          displayName: 'Ace Pilot',
+          design: validDesign,
+          throw: oldThrow,
+          distance: fromShoulder.distance,
+          silhouette,
+          simulationVersion: SERVER_VERSION,
+        },
+      ])
+
+      const result = await handler(replayEvent(ENTRY_ID))
+
+      expect(result.statusCode).toBe(200)
+      expect(bodyOf(result).flightPath).toEqual(fromShoulder.path)
     })
 
     it('returns 404 for an unknown entry', async () => {
