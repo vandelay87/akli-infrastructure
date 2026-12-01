@@ -77,11 +77,9 @@ export class PaperPlaneStack extends Stack {
     table.grantReadWriteData(leaderboardFunction)
     rateLimitTable.grant(leaderboardFunction, 'dynamodb:UpdateItem')
 
-    // Rescoring: when the pinned core version changes, every stored entry
-    // is re-flown under the new physics during `cdk deploy`. The pin rides
-    // in the environment, so a new pin is a new function version, and the
-    // Trigger runs on every new version. It runs after the new leaderboard
-    // handler is live, so nothing scored under the old physics lands after it.
+    // Rescoring on a new core pin: see the README, "Paper Plane releases".
+    // The pin rides in the environment so a new pin is a new function
+    // version, which is what the Trigger runs on.
     const packageJsonPath = path.join(__dirname, '..', 'package.json')
     const pinnedCore: string = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).dependencies['@akli-dev/paper-plane']
 

@@ -234,7 +234,7 @@ export async function playerIdOfEntry(entryId: string): Promise<string | undefin
   return result.Items?.[0]?.playerId as string | undefined
 }
 
-/** Every stored entry, a page at a time. Throws read as in `getEntry`. */
+/** Every stored entry, a page at a time, each one's `throw` read as in `getEntry`. */
 export async function* allEntries(): AsyncGenerator<StoredEntry[]> {
   let startKey: Record<string, unknown> | undefined
   do {
@@ -244,17 +244,19 @@ export async function* allEntries(): AsyncGenerator<StoredEntry[]> {
   } while (startKey)
 }
 
-export interface Score {
+/** What flying an entry again under the pinned physics gives it. */
+export interface Rescored {
   distance: number
   silhouette: Silhouette
   simulationVersion: number
 }
 
 /**
- * Rewrites an entry's score, but only if the player has not written to it
- * since `seen` was read. Returns whether it was written.
+ * Rewrites an entry's distance, silhouette and simulation version, but only
+ * if the player has not written to it since `seen` was read. Returns whether
+ * it was written.
  */
-export async function rescoreEntry(seen: StoredEntry, score: Score): Promise<boolean> {
+export async function rewriteRescored(seen: StoredEntry, rescored: Rescored): Promise<boolean> {
   try {
     await client.send(new UpdateCommand({
       TableName: TABLE_NAME,
@@ -263,9 +265,9 @@ export async function rescoreEntry(seen: StoredEntry, score: Score): Promise<boo
       ConditionExpression: 'updatedAt = :updatedAt',
       ExpressionAttributeNames: { '#distance': 'distance' },
       ExpressionAttributeValues: {
-        ':distance': score.distance,
-        ':silhouette': score.silhouette,
-        ':simulationVersion': score.simulationVersion,
+        ':distance': rescored.distance,
+        ':silhouette': rescored.silhouette,
+        ':simulationVersion': rescored.simulationVersion,
         ':updatedAt': seen.updatedAt,
       },
     }))
