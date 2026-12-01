@@ -1,5 +1,5 @@
 import { CALM_CONDITIONS, simulateFlight } from '@akli-dev/paper-plane'
-import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
+import { ConditionalCheckFailedException, DynamoDBClient, UpdateItemCommand } from '@aws-sdk/client-dynamodb'
 import {
   BatchGetCommand,
   DynamoDBDocumentClient,
@@ -12,8 +12,10 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from '
 import { mockClient } from 'aws-sdk-client-mock'
 
 const ddbMock = mockClient(DynamoDBDocumentClient)
+const rateMock = mockClient(DynamoDBClient)
 
 process.env.TABLE_NAME = 'test-paper-plane-entries'
+process.env.RATE_LIMIT_TABLE_NAME = 'test-paper-plane-rate-limits'
 
 // Import handler after mock setup
 import { handler } from '../../lambda/paper-plane-handler'
@@ -132,9 +134,38 @@ function serveTable(items: Record<string, unknown>[]): Map<string, Record<string
   return table
 }
 
+/**
+ * Serves rate-limit counters from memory, the way DynamoDB would: a count
+ * per key goes up by one unless the condition finds it already at the limit.
+ */
+function serveCounters(): Map<string, number> {
+  const counts = new Map<string, number>()
+  rateMock.on(UpdateItemCommand).callsFake((input) => {
+    const key = input.Key.key.S as string
+    const limit = Number(input.ExpressionAttributeValues[':limit'].N)
+    const count = counts.get(key) ?? 0
+    if (count >= limit) throw new ConditionalCheckFailedException({ message: 'limited', $metadata: {} })
+    counts.set(key, count + 1)
+    return {}
+  })
+  return counts
+}
+
+// 2026-01-01T00:00:00Z, the start of a rate-limit window.
+const START = Date.UTC(2026, 0, 1)
+let now = START
+
 describe('Paper Plane Lambda handler', () => {
   beforeEach(() => {
     ddbMock.reset()
+    rateMock.reset()
+    serveCounters()
+    now = START
+    jest.spyOn(Date, 'now').mockImplementation(() => now)
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
   })
 
   describe('POST /paper-plane/submissions', () => {
@@ -681,6 +712,136 @@ describe('Paper Plane Lambda handler', () => {
 
       expect(result.statusCode).toBe(404)
       expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(0)
+    })
+  })
+
+  describe('rate limiting', () => {
+    const PLAYER_LIMIT = 20
+    const OTHER_PLAYER_ID = '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f'
+    const IP_LIMIT = 60
+
+    /** A distinct player for each n, so only the IP limit can bite. */
+    const playerNumber = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+    /** A submission as CloudFront passes it on, from the viewer at `address` (ip:port). */
+    function submitFrom(address: string, playerId: string): APIGatewayProxyEventV2 {
+      const event = submitEvent(submission({ playerId }))
+      return { ...event, headers: { 'cloudfront-viewer-address': address } }
+    }
+
+    function acceptSubmissions(): void {
+      ddbMock.on(UpdateCommand).resolves({})
+      ddbMock.on(QueryCommand).resolves({ Count: 0 })
+    }
+
+    it('turns a player away with a 429 once they pass their submissions for the minute', async () => {
+      acceptSubmissions()
+
+      for (let i = 0; i < PLAYER_LIMIT; i++) {
+        expect((await handler(submitEvent(submission()))).statusCode).toBe(200)
+      }
+      const result = await handler(submitEvent(submission()))
+
+      expect(result.statusCode).toBe(429)
+      expect(result.headers).toMatchObject({ 'Retry-After': '60' })
+      expect(bodyOf(result)).toEqual({
+        error: 'rate-limited',
+        message: 'Too many requests. Wait a minute and try again.',
+      })
+      // Nothing past the limit is flown or stored.
+      expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(PLAYER_LIMIT)
+    })
+
+    it('lets a limited player submit again once the minute is over', async () => {
+      acceptSubmissions()
+      for (let i = 0; i < PLAYER_LIMIT; i++) await handler(submitEvent(submission()))
+
+      now = START + 45_000
+      const limited = await handler(submitEvent(submission()))
+      now = START + 60_000
+      const result = await handler(submitEvent(submission()))
+
+      expect(limited.statusCode).toBe(429)
+      expect(limited.headers).toMatchObject({ 'Retry-After': '15' })
+      expect(result.statusCode).toBe(200)
+    })
+
+    it.each([
+      ['IPv4', '203.0.113.7', '203.0.113.99'],
+      ['IPv6', '2001:db8::7', '2001:db8::99'],
+      ['bracketed IPv6', '[2001:db8::7]', '[2001:db8::99]'],
+    ])('turns an %s address away once it passes its submissions for the minute, whichever players send them', async (_label, ip, otherIp) => {
+      acceptSubmissions()
+
+      for (let n = 0; n < IP_LIMIT; n++) {
+        // Each connection has its own port; the limit is on the address.
+        expect((await handler(submitFrom(`${ip}:${40000 + n}`, playerNumber(n)))).statusCode).toBe(200)
+      }
+      const limited = await handler(submitFrom(`${ip}:50000`, playerNumber(IP_LIMIT)))
+      const otherAddress = await handler(submitFrom(`${otherIp}:50000`, playerNumber(IP_LIMIT)))
+      now = START + 60_000
+      const nextMinute = await handler(submitFrom(`${ip}:50001`, playerNumber(IP_LIMIT)))
+
+      expect(limited.statusCode).toBe(429)
+      expect(bodyOf(limited).error).toBe('rate-limited')
+      expect(otherAddress.statusCode).toBe(200)
+      expect(nextMinute.statusCode).toBe(200)
+    })
+
+    it('limits by the connecting address when there is no CloudFront viewer address', async () => {
+      acceptSubmissions()
+      const direct = (n: number) => {
+        const event = submitEvent(submission({ playerId: playerNumber(n) }))
+        return { ...event, requestContext: { ...event.requestContext, http: { ...event.requestContext.http, sourceIp: '198.51.100.4' } } }
+      }
+
+      for (let n = 0; n < IP_LIMIT; n++) await handler(direct(n))
+      const result = await handler(direct(IP_LIMIT))
+
+      expect(result.statusCode).toBe(429)
+    })
+
+    function renameFrom(address: string, playerId: string): APIGatewayProxyEventV2 {
+      return makeEvent('PUT /paper-plane/players/{playerId}/name', {
+        rawPath: `/paper-plane/players/${playerId}/name`,
+        pathParameters: { playerId },
+        headers: { 'cloudfront-viewer-address': address },
+        body: JSON.stringify({ displayName: 'Captain Fold' }),
+      })
+    }
+
+    it('counts renames and submissions against the same player limit', async () => {
+      acceptSubmissions()
+      for (let i = 0; i < PLAYER_LIMIT / 2; i++) {
+        await handler(submitEvent(submission()))
+        expect((await handler(renameFrom(`203.0.113.7:${40000 + i}`, PLAYER_ID))).statusCode).toBe(200)
+      }
+
+      const rename = await handler(renameFrom('203.0.113.7:50000', PLAYER_ID))
+      const submit = await handler(submitEvent(submission()))
+
+      expect(rename.statusCode).toBe(429)
+      expect(submit.statusCode).toBe(429)
+      expect(bodyOf(rename).error).toBe('rate-limited')
+    })
+
+    it('turns renames away once an address passes its limit', async () => {
+      acceptSubmissions()
+      for (let n = 0; n < IP_LIMIT; n++) await handler(renameFrom(`203.0.113.7:${40000 + n}`, playerNumber(n)))
+
+      const result = await handler(renameFrom('203.0.113.7:50000', playerNumber(IP_LIMIT)))
+
+      expect(result.statusCode).toBe(429)
+      expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(IP_LIMIT)
+    })
+
+    it('limits each player separately', async () => {
+      acceptSubmissions()
+      for (let i = 0; i < PLAYER_LIMIT; i++) await handler(submitEvent(submission()))
+
+      const result = await handler(submitEvent(submission({ playerId: OTHER_PLAYER_ID })))
+
+      expect(result.statusCode).toBe(200)
     })
   })
 

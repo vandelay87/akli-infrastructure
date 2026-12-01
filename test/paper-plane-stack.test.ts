@@ -77,13 +77,38 @@ describe('PaperPlaneStack', () => {
     })
   })
 
+  describe('Rate-limit table', () => {
+    it('counts writes per key and window in a table that expires old windows', () => {
+      template.hasResourceProperties('AWS::DynamoDB::Table', {
+        TableName: 'paper-plane-rate-limits',
+        KeySchema: Match.exact([{ AttributeName: 'key', KeyType: 'HASH' }]),
+        BillingMode: 'PAY_PER_REQUEST',
+        TimeToLiveSpecification: { AttributeName: 'expiresAt', Enabled: true },
+      })
+    })
+
+    it('lets the handler only update counters there', () => {
+      template.hasResourceProperties('AWS::IAM::Policy', {
+        PolicyDocument: {
+          Statement: Match.arrayWith([
+            Match.objectLike({
+              Action: 'dynamodb:UpdateItem',
+              Effect: 'Allow',
+              Resource: Match.arrayWith([{ 'Fn::GetAtt': [Match.stringLikeRegexp('RateLimitTable'), 'Arn'] }]),
+            }),
+          ]),
+        },
+      })
+    })
+  })
+
   describe('Lambda function', () => {
     it('runs the handler on Node.js 22 with 256 MB and a 10 second timeout', () => {
       template.hasResourceProperties('AWS::Lambda::Function', {
         Runtime: 'nodejs22.x',
         MemorySize: 256,
         Timeout: 10,
-        Environment: { Variables: { TABLE_NAME: Match.anyValue() } },
+        Environment: { Variables: { TABLE_NAME: Match.anyValue(), RATE_LIMIT_TABLE_NAME: Match.anyValue() } },
       })
     })
 

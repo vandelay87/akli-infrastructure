@@ -10,6 +10,8 @@ import {
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderboard'
 import { checkDisplayName } from './paper-plane-names'
+import type { Limit } from './paper-plane-rate-limit'
+import { take } from './paper-plane-rate-limit'
 import { entryIdOf, getEntry, playerIdOfEntry, putIfBest, rankOf, renameEntry } from './paper-plane-store'
 
 const ROUTE_SUBMIT = 'POST /paper-plane/submissions'
@@ -21,8 +23,8 @@ const ROUTE_REPLAY = 'GET /paper-plane/entries/{entryId}/replay'
 /** Player IDs are `crypto.randomUUID()` values minted by the browser. */
 const PLAYER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-function json(statusCode: number, body: unknown): APIGatewayProxyStructuredResultV2 {
-  return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+function json(statusCode: number, body: unknown, headers: Record<string, string> = {}): APIGatewayProxyStructuredResultV2 {
+  return { statusCode, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }
 }
 
 const invalidRequest = () => json(400, { error: 'invalid-request', message: 'Request body must be a JSON object.' })
@@ -32,6 +34,16 @@ const invalidPlayer = () => json(400, { error: 'invalid-player', message: 'Playe
 const noEntry = () => json(404, { error: 'no-entry', message: 'This player has no leaderboard entry yet.' })
 const unknownEntry = () => json(404, { error: 'no-entry', message: 'There is no leaderboard entry with this ID.' })
 const invalidCursor = () => json(400, { error: 'invalid-cursor', message: 'Start the leaderboard from the top again.' })
+
+/** Writes (submit and rename) one player may make per minute. */
+const PLAYER_LIMIT: Limit = { max: 20, windowSeconds: 60 }
+/** Writes one IP address may make per minute, looser for players sharing a network. */
+const IP_LIMIT: Limit = { max: 60, windowSeconds: 60 }
+
+const rateLimited = (retryAfterSeconds: number) =>
+  json(429, { error: 'rate-limited', message: 'Too many requests. Wait a minute and try again.' }, {
+    'Retry-After': String(retryAfterSeconds),
+  })
 
 const invalidDesign = (reasons: unknown[]) =>
   json(400, { error: 'invalid-design', message: 'This plane cannot be flown.', reasons })
@@ -51,6 +63,27 @@ function parseBody(event: APIGatewayProxyEventV2): Record<string, unknown> | und
   }
 }
 
+/**
+ * The viewer's IP address. Through api.akli.dev, CloudFront connects to the
+ * API itself and passes the viewer on as `CloudFront-Viewer-Address`
+ * (`ip:port`; an IPv6 address may or may not be bracketed). A request
+ * straight to the API has none, and is limited by its connecting address.
+ */
+function clientIp(event: APIGatewayProxyEventV2): string {
+  const viewer = event.headers?.['cloudfront-viewer-address']
+  if (!viewer) return event.requestContext.http.sourceIp
+  return viewer.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')
+}
+
+/** Counts a write against `key`, or returns the 429 to send if it is over `limit`. */
+async function limit(key: string, max: Limit): Promise<APIGatewayProxyStructuredResultV2 | undefined> {
+  const allowance = await take(key, max, Date.now())
+  return allowance.allowed ? undefined : rateLimited(allowance.retryAfterSeconds)
+}
+
+const limitIp = (event: APIGatewayProxyEventV2) => limit(`ip#${clientIp(event)}`, IP_LIMIT)
+const limitPlayer = (playerId: string) => limit(`player#${playerId}`, PLAYER_LIMIT)
+
 function isPlayerId(value: unknown): value is string {
   return typeof value === 'string' && PLAYER_ID.test(value)
 }
@@ -66,6 +99,9 @@ function asThrow(value: unknown): Throw | undefined {
 }
 
 async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+  const ipLimited = await limitIp(event)
+  if (ipLimited) return ipLimited
+
   const body = parseBody(event)
   if (!body) return invalidRequest()
 
@@ -78,6 +114,9 @@ async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
 
   if (!isPlayerId(body.playerId)) return invalidPlayer()
   const playerId = body.playerId
+
+  const playerLimited = await limitPlayer(playerId)
+  if (playerLimited) return playerLimited
 
   if (!isObject(body.design)) return invalidDesign([])
   const validation = validateDesign(body.design as Design)
@@ -120,8 +159,14 @@ async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
 }
 
 async function rename(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+  const ipLimited = await limitIp(event)
+  if (ipLimited) return ipLimited
+
   const playerId = event.pathParameters?.playerId
   if (!isPlayerId(playerId)) return invalidPlayer()
+
+  const playerLimited = await limitPlayer(playerId)
+  if (playerLimited) return playerLimited
 
   const body = parseBody(event)
   if (!body) return invalidRequest()
