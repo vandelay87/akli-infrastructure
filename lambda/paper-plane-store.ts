@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Design, Silhouette, Throw } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
@@ -13,6 +14,7 @@ const TABLE_NAME = process.env.TABLE_NAME ?? ''
 
 const BOARD = 'all'
 const DISTANCE_INDEX = 'by-distance'
+const ENTRY_INDEX = 'by-entry'
 
 /** An entry as stored. The design and throw never leave the server. */
 export interface StoredEntry {
@@ -51,7 +53,7 @@ export async function putIfBest(best: NewBest): Promise<boolean> {
       UpdateExpression:
         'SET #board = :board, displayName = :displayName, design = :design, #throw = :throw, ' +
         '#distance = :distance, silhouette = :silhouette, simulationVersion = :simulationVersion, ' +
-        'createdAt = if_not_exists(createdAt, :now), updatedAt = :now',
+        'entryId = :entryId, createdAt = if_not_exists(createdAt, :now), updatedAt = :now',
       ConditionExpression: 'attribute_not_exists(playerId) OR #distance < :distance',
       ExpressionAttributeNames: { '#board': 'board', '#throw': 'throw', '#distance': 'distance' },
       ExpressionAttributeValues: {
@@ -63,6 +65,7 @@ export async function putIfBest(best: NewBest): Promise<boolean> {
         ':silhouette': best.silhouette,
         ':simulationVersion': best.simulationVersion,
         ':now': best.now,
+        ':entryId': entryIdOf(best.playerId),
       },
     }))
     return true
@@ -85,9 +88,10 @@ export async function renameEntry(playerId: string, displayName: string, now: st
     await client.send(new UpdateCommand({
       TableName: TABLE_NAME,
       Key: { playerId },
-      UpdateExpression: 'SET displayName = :displayName, updatedAt = :now',
+      // Setting the entry ID here too gives it to entries stored before it existed.
+      UpdateExpression: 'SET displayName = :displayName, entryId = :entryId, updatedAt = :now',
       ConditionExpression: 'attribute_exists(playerId)',
-      ExpressionAttributeValues: { ':displayName': displayName, ':now': now },
+      ExpressionAttributeValues: { ':displayName': displayName, ':entryId': entryIdOf(playerId), ':now': now },
     }))
     return true
   } catch (error) {
@@ -114,4 +118,53 @@ export async function rankOf(distance: number): Promise<number> {
     startKey = page.LastEvaluatedKey
   } while (startKey)
   return further + 1
+}
+
+/**
+ * The public ID of a player's entry. Player IDs authorise submit and rename,
+ * so read endpoints name entries by this one-way hash instead.
+ */
+export function entryIdOf(playerId: string): string {
+  return createHash('sha256').update(playerId).digest('hex').slice(0, 32)
+}
+
+/** An entry as the by-distance index holds it: keys and public fields only. */
+export interface BoardRow {
+  playerId: string
+  distance: number
+  displayName: string
+  silhouette: Silhouette
+}
+
+/** Where a board page resumes: just after this player's entry at this distance. */
+export interface BoardPosition {
+  playerId: string
+  distance: number
+}
+
+/** Up to `limit` entries, furthest first, starting just after `after` if given. */
+export async function boardPage(limit: number, after?: BoardPosition): Promise<BoardRow[]> {
+  const result = await client.send(new QueryCommand({
+    TableName: TABLE_NAME,
+    IndexName: DISTANCE_INDEX,
+    KeyConditionExpression: '#board = :board',
+    ExpressionAttributeNames: { '#board': 'board' },
+    ExpressionAttributeValues: { ':board': BOARD },
+    ScanIndexForward: false,
+    Limit: limit,
+    ExclusiveStartKey: after && { board: BOARD, distance: after.distance, playerId: after.playerId },
+  }))
+  return (result.Items ?? []) as BoardRow[]
+}
+
+/** The player behind a public entry ID, or undefined when no entry has it. */
+export async function playerIdOfEntry(entryId: string): Promise<string | undefined> {
+  const result = await client.send(new QueryCommand({
+    TableName: TABLE_NAME,
+    IndexName: ENTRY_INDEX,
+    KeyConditionExpression: 'entryId = :entryId',
+    ExpressionAttributeValues: { ':entryId': entryId },
+    Limit: 1,
+  }))
+  return result.Items?.[0]?.playerId as string | undefined
 }

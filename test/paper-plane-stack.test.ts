@@ -42,7 +42,7 @@ describe('PaperPlaneStack', () => {
           { AttributeName: 'board', AttributeType: 'S' },
           { AttributeName: 'distance', AttributeType: 'N' },
         ]),
-        GlobalSecondaryIndexes: [
+        GlobalSecondaryIndexes: Match.arrayWith([
           Match.objectLike({
             IndexName: 'by-distance',
             KeySchema: [
@@ -50,7 +50,20 @@ describe('PaperPlaneStack', () => {
               { AttributeName: 'distance', KeyType: 'RANGE' },
             ],
           }),
-        ],
+        ]),
+      })
+    })
+
+    it('finds an entry by its public entry ID through a keys-only by-entry index', () => {
+      template.hasResourceProperties('AWS::DynamoDB::Table', {
+        AttributeDefinitions: Match.arrayWith([{ AttributeName: 'entryId', AttributeType: 'S' }]),
+        GlobalSecondaryIndexes: Match.arrayWith([
+          {
+            IndexName: 'by-entry',
+            KeySchema: [{ AttributeName: 'entryId', KeyType: 'HASH' }],
+            Projection: { ProjectionType: 'KEYS_ONLY' },
+          },
+        ]),
       })
     })
 
@@ -105,6 +118,8 @@ describe('PaperPlaneStack', () => {
       'POST /paper-plane/submissions',
       'PUT /paper-plane/players/{playerId}/name',
       'GET /paper-plane/players/{playerId}',
+      'GET /paper-plane/entries',
+      'GET /paper-plane/entries/{entryId}/replay',
     ])('has a %s route', (routeKey) => {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey })
     })
