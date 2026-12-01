@@ -11,7 +11,7 @@ Twelve CDK stacks deployed across regions:
 | CertificateStack | us-east-1 | Route 53 hosted zone, ACM certificates (required by CloudFront) |
 | AkliInfrastructureStack | eu-west-2 | S3 buckets (site, Pokedex, Sandbox, Storybook, PaperPlane), CloudFront distribution, Route 53 records, IAM users, GitHub OIDC provider, per-app deploy roles |
 | PokedexStack | eu-west-2 | DynamoDB table, HTTP API Gateway, Lambda handlers |
-| PaperPlaneStack | eu-west-2 | DynamoDB entries table, rate-limit table, HTTP API Gateway, Lambda handler for the Paper Plane leaderboard |
+| PaperPlaneStack | eu-west-2 | DynamoDB entries table, rate-limit table, HTTP API Gateway, Lambda handler for the Paper Plane leaderboard, rescore Lambda run by a CDK Trigger on deploy |
 | AuthStack | eu-west-2 | Cognito user pool, HTTP API Gateway, Lambda handlers, JWT authoriser, CloudWatch alarms |
 | RecipeStack | eu-west-2 | DynamoDB table, S3 image bucket, HTTP API Gateway, Lambda handlers (CRUD, image upload, image resizer), JWT authoriser |
 | ImagesStack | eu-west-2 | CloudFront distribution for images.akli.dev, OACs, Route 53 records — serves recipe images from the recipe-images bucket under `recipes/*` and blog images from the site bucket (`AkliInfrastructureStack`) under `blog/*` |
@@ -91,6 +91,27 @@ A GitHub OIDC provider (`token.actions.githubusercontent.com`) and per-app IAM r
 - `personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`, `paper-plane-deploy`
 
 Each app's dedicated distribution (`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`/`PaperPlaneSiteStack`) serves its own dedicated bucket (`PokedexBucket`/`SandboxBucket`/`StorybookBucket`/`PaperPlaneBucket`) root, so each OIDC deploy role only ever needs access to its own bucket. The legacy shared `github-actions-deploy` IAM user and its static-key credential, used before this OIDC migration, have been removed.
+
+## Paper Plane releases
+
+The Paper Plane API scores every submission by re-running the flight simulation from `@akli-dev/paper-plane`, pinned to an exact version in `package.json`. It accepts only submissions made under its own simulation version, and answers anything else with `409 version-mismatch` ("please reload").
+
+When the pin changes, `cdk deploy` rescores the leaderboard. The pinned version rides in the rescore Lambda's environment, so a new pin is a new function version, and a CDK Trigger invokes every new version once the table and the new leaderboard handler are live. The rescore flies every stored entry's design and throw again, rewrites its distance, silhouette and simulation version, and the `by-distance` index reorders the leaderboard from the new distances. Entries already flown under the pinned physics are left alone, so running it again is safe. Any other change to the rescore function's code also runs it, at the cost of one table scan.
+
+While the rescore runs, a submission that does not beat its player's stored entry rescores that entry first if it is still on older physics, so nobody's new best is judged against an old distance.
+
+Limits:
+
+- The rescore is one Lambda invocation, capped at 15 minutes. A leaderboard big enough to near the cap needs the work split up first.
+- If the rescore fails, the deploy fails and CloudFormation puts the old handler back. Entries it already reached keep their new distances, so the leaderboard is mixed until the next deploy, whose rescore puts it right. Fix the failure and deploy again.
+
+Release a physics change in this order:
+
+1. Publish the new core version from [paper-plane](https://github.com/vandelay87/paper-plane) (its Changesets release workflow).
+2. Bump the `@akli-dev/paper-plane` pin here and deploy. Rescoring runs during the deploy.
+3. Deploy the game from paper-plane.
+
+Between steps 2 and 3, players on the old game get "please reload" when they submit. Their personal best stays saved in the browser and is submitted again on the next load.
 
 ## Tags
 

@@ -314,6 +314,42 @@ describe('Paper Plane Lambda handler', () => {
       })
     })
 
+    it('rescores a stored best from older physics before judging a submission against it', async () => {
+      // Under the old physics this throw went 500 m; under today's it falls far short.
+      const weakThrow = { angle: 0, power: 10, releaseHeight: 60 }
+      const stored = {
+        playerId: PLAYER_ID,
+        entryId: ENTRY_ID,
+        board: 'all',
+        displayName: 'Ace Pilot',
+        design: validDesign,
+        throw: weakThrow,
+        distance: 500,
+        simulationVersion: SERVER_VERSION - 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      }
+      const table = serveTable([stored])
+      ddbMock.on(UpdateCommand).callsFake((input) => {
+        const item = table.get(input.Key.playerId)!
+        const values = input.ExpressionAttributeValues
+        const holds = input.ConditionExpression.includes('updatedAt = :updatedAt')
+          ? item.updatedAt === values[':updatedAt']
+          : (item.distance as number) < values[':distance']
+        if (!holds) throw new ConditionalCheckFailedException({ message: 'no', $metadata: {} })
+        for (const [name, value] of Object.entries(values)) {
+          if (!['entryId', 'now', 'updatedAt'].includes(name.slice(1))) item[name.slice(1)] = value
+        }
+        return {}
+      })
+      const expected = simulateFlight(validDesign, validThrow, CALM_CONDITIONS).distance
+      expect(simulateFlight(validDesign, weakThrow, CALM_CONDITIONS).distance).toBeLessThan(expected)
+
+      const result = await handler(submitEvent(submission()))
+
+      expect(bodyOf(result)).toMatchObject({ distance: expected, newBest: true })
+      expect(table.get(PLAYER_ID)).toMatchObject({ distance: expected, throw: validThrow, simulationVersion: SERVER_VERSION })
+    })
+
     it('accepts a name that only contains a blocked word inside an ordinary word', async () => {
       ddbMock.on(UpdateCommand).resolves({})
       ddbMock.on(QueryCommand).resolves({ Count: 0 })

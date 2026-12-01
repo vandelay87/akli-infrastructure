@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto'
 import type { Design, Silhouette, Throw } from '@akli-dev/paper-plane'
 import { SHOULDER_HEIGHT } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
+import {
+  BatchGetCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  ScanCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb'
 
 /**
  * Leaderboard entries: one per player, keyed by player ID. Every entry
@@ -89,7 +96,11 @@ export async function putIfBest(best: NewBest): Promise<boolean> {
 export async function getEntry(playerId: string): Promise<StoredEntry | undefined> {
   const result = await client.send(new GetCommand({ TableName: TABLE_NAME, Key: { playerId } }))
   const item = result.Item as StoredEntry | undefined
-  if (!item?.throw) return item
+  return item && withReleaseHeight(item)
+}
+
+function withReleaseHeight(item: StoredEntry): StoredEntry {
+  if (!item.throw) return item
   return { ...item, throw: { ...item.throw, releaseHeight: item.throw.releaseHeight ?? SHOULDER_HEIGHT } }
 }
 
@@ -221,4 +232,48 @@ export async function playerIdOfEntry(entryId: string): Promise<string | undefin
     Limit: 1,
   }))
   return result.Items?.[0]?.playerId as string | undefined
+}
+
+/** Every stored entry, a page at a time, each one's `throw` read as in `getEntry`. */
+export async function* allEntries(): AsyncGenerator<StoredEntry[]> {
+  let startKey: Record<string, unknown> | undefined
+  do {
+    const page = await client.send(new ScanCommand({ TableName: TABLE_NAME, ExclusiveStartKey: startKey }))
+    yield ((page.Items ?? []) as StoredEntry[]).map(withReleaseHeight)
+    startKey = page.LastEvaluatedKey
+  } while (startKey)
+}
+
+/** What flying an entry again under the pinned physics gives it. */
+export interface Rescored {
+  distance: number
+  silhouette: Silhouette
+  simulationVersion: number
+}
+
+/**
+ * Rewrites an entry's distance, silhouette and simulation version, but only
+ * if the player has not written to it since `seen` was read. Returns whether
+ * it was written.
+ */
+export async function rewriteRescored(seen: StoredEntry, rescored: Rescored): Promise<boolean> {
+  try {
+    await client.send(new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { playerId: seen.playerId },
+      UpdateExpression: 'SET #distance = :distance, silhouette = :silhouette, simulationVersion = :simulationVersion',
+      ConditionExpression: 'updatedAt = :updatedAt',
+      ExpressionAttributeNames: { '#distance': 'distance' },
+      ExpressionAttributeValues: {
+        ':distance': rescored.distance,
+        ':silhouette': rescored.silhouette,
+        ':simulationVersion': rescored.simulationVersion,
+        ':updatedAt': seen.updatedAt,
+      },
+    }))
+    return true
+  } catch (error) {
+    if (error instanceof ConditionalCheckFailedException) return false
+    throw error
+  }
 }

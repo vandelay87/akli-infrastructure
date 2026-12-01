@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { PaperPlaneStack } from '../lib/paper-plane-stack'
+import packageJson from '../package.json'
 
 function createTestStack(): Template {
   const app = new cdk.App()
@@ -118,6 +119,67 @@ describe('PaperPlaneStack', () => {
           Statement: Match.arrayWith([
             Match.objectLike({
               Action: Match.arrayWith(['dynamodb:Query', 'dynamodb:GetItem', 'dynamodb:UpdateItem']),
+              Effect: 'Allow',
+              Resource: Match.not('*'),
+            }),
+          ]),
+        },
+      })
+    })
+  })
+
+  describe('Rescoring', () => {
+    const pinnedCore = packageJson.dependencies['@akli-dev/paper-plane']
+
+    function rescoreFunctionId(): string {
+      const [id] = Object.keys(template.findResources('AWS::Lambda::Function', {
+        Properties: { Environment: { Variables: { PAPER_PLANE_CORE_VERSION: Match.anyValue() } } },
+      }))
+      return id
+    }
+
+    it('pins core to an exact version', () => {
+      expect(pinnedCore).toMatch(/^\d+\.\d+\.\d+$/)
+    })
+
+    it('carries the pinned core version on the rescore function, so a new pin is a new function version', () => {
+      template.hasResourceProperties('AWS::Lambda::Function', {
+        Runtime: 'nodejs22.x',
+        Timeout: 900,
+        Environment: { Variables: { TABLE_NAME: Match.anyValue(), PAPER_PLANE_CORE_VERSION: pinnedCore } },
+      })
+    })
+
+    it('runs the rescore function on deploy whenever its version changes, waiting up to 15 minutes', () => {
+      const [versionId] = Object.keys(template.findResources('AWS::Lambda::Version', {
+        Properties: { FunctionName: { Ref: rescoreFunctionId() } },
+      }))
+      template.hasResourceProperties('Custom::Trigger', {
+        HandlerArn: { Ref: versionId },
+        InvocationType: 'RequestResponse',
+        ExecuteOnHandlerChange: true,
+        Timeout: String(15 * 60 * 1000),
+      })
+    })
+
+    it('rescores only after the table and the new leaderboard handler are deployed', () => {
+      const [trigger] = Object.values(template.findResources('Custom::Trigger'))
+      const [handlerId] = Object.keys(template.findResources('AWS::Lambda::Function', {
+        Properties: { Environment: { Variables: { RATE_LIMIT_TABLE_NAME: Match.anyValue() } } },
+      }))
+      const [tableId] = Object.keys(template.findResources('AWS::DynamoDB::Table', {
+        Properties: { TableName: 'paper-plane-entries' },
+      }))
+      expect(trigger.DependsOn).toEqual(expect.arrayContaining([handlerId, tableId]))
+    })
+
+    it('lets the rescore function scan, read and update the entries table', () => {
+      template.hasResourceProperties('AWS::IAM::Policy', {
+        Roles: [{ Ref: Match.stringLikeRegexp('^RescoreHandler') }],
+        PolicyDocument: {
+          Statement: Match.arrayWith([
+            Match.objectLike({
+              Action: Match.arrayWith(['dynamodb:Scan', 'dynamodb:GetItem', 'dynamodb:UpdateItem']),
               Effect: 'Allow',
               Resource: Match.not('*'),
             }),

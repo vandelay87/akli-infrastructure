@@ -12,6 +12,8 @@ import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderbo
 import { checkDisplayName } from './paper-plane-names'
 import type { Limit } from './paper-plane-rate-limit'
 import { take } from './paper-plane-rate-limit'
+import { rescoreEntry } from './paper-plane-rescore'
+import type { NewBest } from './paper-plane-store'
 import { entryIdOf, getEntry, playerIdOfEntry, putIfBest, rankOf, renameEntry } from './paper-plane-store'
 
 const ROUTE_SUBMIT = 'POST /paper-plane/submissions'
@@ -141,7 +143,7 @@ async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
   // The distance is always the server's own: anything the client claims is ignored.
   const { distance } = simulateFlight(design, thrown, CALM_CONDITIONS)
 
-  const newBest = await putIfBest({
+  const best: NewBest = {
     playerId,
     displayName: name.name,
     design,
@@ -150,7 +152,18 @@ async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
     silhouette: deriveSilhouette(design),
     simulationVersion: SIMULATION_VERSION,
     now: new Date().toISOString(),
-  })
+  }
+  let newBest = await putIfBest(best)
+
+  // Mid-deploy, before the rescore reaches it, the stored best may still
+  // carry a distance from older physics. Judge against today's distance.
+  if (!newBest) {
+    const stored = await getEntry(playerId)
+    if (stored && stored.simulationVersion < SIMULATION_VERSION) {
+      await rescoreEntry(stored)
+      newBest = await putIfBest(best)
+    }
+  }
 
   const bestDistance = newBest ? distance : (await getEntry(playerId))?.distance ?? distance
   const rank = await rankOf(bestDistance)
