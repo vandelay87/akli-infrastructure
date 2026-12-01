@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import type { Design, Silhouette, Throw } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 
 /**
  * Leaderboard entries: one per player, keyed by player ID. Every entry
@@ -13,10 +14,17 @@ const TABLE_NAME = process.env.TABLE_NAME ?? ''
 
 const BOARD = 'all'
 const DISTANCE_INDEX = 'by-distance'
+const ENTRY_INDEX = 'by-entry'
 
 /** An entry as stored. The design and throw never leave the server. */
 export interface StoredEntry {
   playerId: string
+  /**
+   * The public ID that read endpoints name the entry by, since the player ID
+   * authorises submit and rename. Random, and absent on entries stored
+   * before entry IDs existed until one is assigned.
+   */
+  entryId?: string
   board: string
   displayName: string
   design: Design
@@ -51,7 +59,7 @@ export async function putIfBest(best: NewBest): Promise<boolean> {
       UpdateExpression:
         'SET #board = :board, displayName = :displayName, design = :design, #throw = :throw, ' +
         '#distance = :distance, silhouette = :silhouette, simulationVersion = :simulationVersion, ' +
-        'createdAt = if_not_exists(createdAt, :now), updatedAt = :now',
+        'entryId = if_not_exists(entryId, :entryId), createdAt = if_not_exists(createdAt, :now), updatedAt = :now',
       ConditionExpression: 'attribute_not_exists(playerId) OR #distance < :distance',
       ExpressionAttributeNames: { '#board': 'board', '#throw': 'throw', '#distance': 'distance' },
       ExpressionAttributeValues: {
@@ -63,6 +71,7 @@ export async function putIfBest(best: NewBest): Promise<boolean> {
         ':silhouette': best.silhouette,
         ':simulationVersion': best.simulationVersion,
         ':now': best.now,
+        ':entryId': randomUUID(),
       },
     }))
     return true
@@ -114,4 +123,95 @@ export async function rankOf(distance: number): Promise<number> {
     startKey = page.LastEvaluatedKey
   } while (startKey)
   return further + 1
+}
+
+/**
+ * Gives an entry stored before entry IDs existed a random one, keeping any
+ * it already has. Returns the entry's ID, or undefined when it has no entry.
+ */
+async function assignEntryId(playerId: string): Promise<string | undefined> {
+  try {
+    const result = await client.send(new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { playerId },
+      UpdateExpression: 'SET entryId = if_not_exists(entryId, :entryId)',
+      ConditionExpression: 'attribute_exists(playerId)',
+      ExpressionAttributeValues: { ':entryId': randomUUID() },
+      ReturnValues: 'UPDATED_NEW',
+    }))
+    return result.Attributes?.entryId as string | undefined
+  } catch (error) {
+    if (error instanceof ConditionalCheckFailedException) return undefined
+    throw error
+  }
+}
+
+/** A stored entry's public ID, assigning one if it predates entry IDs. */
+export async function entryIdOf(entry: StoredEntry): Promise<string | undefined> {
+  return entry.entryId ?? assignEntryId(entry.playerId)
+}
+
+/**
+ * The public IDs of these players' entries, assigning any that predate entry
+ * IDs. A player whose entry has gone is left out.
+ */
+export async function entryIdsOf(playerIds: string[]): Promise<Map<string, string>> {
+  const ids = new Map<string, string>()
+  let keys = playerIds.map((playerId) => ({ playerId }))
+  while (keys.length > 0) {
+    const result = await client.send(new BatchGetCommand({
+      RequestItems: { [TABLE_NAME]: { Keys: keys, ProjectionExpression: 'playerId, entryId' } },
+    }))
+    for (const item of result.Responses?.[TABLE_NAME] ?? []) {
+      if (item.entryId) ids.set(item.playerId as string, item.entryId as string)
+    }
+    keys = (result.UnprocessedKeys?.[TABLE_NAME]?.Keys ?? []) as { playerId: string }[]
+  }
+  for (const playerId of playerIds) {
+    if (ids.has(playerId)) continue
+    const entryId = await assignEntryId(playerId)
+    if (entryId) ids.set(playerId, entryId)
+  }
+  return ids
+}
+
+/** An entry as the by-distance index holds it: keys and public fields only. */
+export interface BoardRow {
+  playerId: string
+  distance: number
+  displayName: string
+  silhouette: Silhouette
+}
+
+/** Where a board page starts: just after this player's entry at this distance. */
+export interface PageStart {
+  playerId: string
+  distance: number
+}
+
+/** Up to `limit` entries, furthest first, starting just after `after` if given. */
+export async function boardPage(limit: number, after?: PageStart): Promise<BoardRow[]> {
+  const result = await client.send(new QueryCommand({
+    TableName: TABLE_NAME,
+    IndexName: DISTANCE_INDEX,
+    KeyConditionExpression: '#board = :board',
+    ExpressionAttributeNames: { '#board': 'board' },
+    ExpressionAttributeValues: { ':board': BOARD },
+    ScanIndexForward: false,
+    Limit: limit,
+    ExclusiveStartKey: after && { board: BOARD, distance: after.distance, playerId: after.playerId },
+  }))
+  return (result.Items ?? []) as BoardRow[]
+}
+
+/** The player behind a public entry ID, or undefined when no entry has it. */
+export async function playerIdOfEntry(entryId: string): Promise<string | undefined> {
+  const result = await client.send(new QueryCommand({
+    TableName: TABLE_NAME,
+    IndexName: ENTRY_INDEX,
+    KeyConditionExpression: 'entryId = :entryId',
+    ExpressionAttributeValues: { ':entryId': entryId },
+    Limit: 1,
+  }))
+  return result.Items?.[0]?.playerId as string | undefined
 }

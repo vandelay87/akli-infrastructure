@@ -7,12 +7,15 @@ import {
   validateDesign,
 } from '@akli-dev/paper-plane'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
+import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderboard'
 import { checkDisplayName } from './paper-plane-names'
-import { getEntry, putIfBest, rankOf, renameEntry } from './paper-plane-store'
+import { entryIdOf, getEntry, playerIdOfEntry, putIfBest, rankOf, renameEntry } from './paper-plane-store'
 
 const ROUTE_SUBMIT = 'POST /paper-plane/submissions'
 const ROUTE_RENAME = 'PUT /paper-plane/players/{playerId}/name'
 const ROUTE_PLAYER_ENTRY = 'GET /paper-plane/players/{playerId}'
+const ROUTE_LIST = 'GET /paper-plane/entries'
+const ROUTE_REPLAY = 'GET /paper-plane/entries/{entryId}/replay'
 
 /** Player IDs are `crypto.randomUUID()` values minted by the browser. */
 const PLAYER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -29,6 +32,8 @@ const invalidName = ({ reason, message }: { reason: string; message: string }) =
   json(400, { error: 'invalid-name', reason, message })
 const invalidPlayer = () => json(400, { error: 'invalid-player', message: 'Player ID must be a UUID.' })
 const noEntry = () => json(404, { error: 'no-entry', message: 'This player has no leaderboard entry yet.' })
+const unknownEntry = () => json(404, { error: 'no-entry', message: 'There is no leaderboard entry with this ID.' })
+const invalidCursor = () => json(400, { error: 'invalid-cursor', message: 'Start the leaderboard from the top again.' })
 
 const invalidDesign = (reasons: unknown[]) =>
   json(400, { error: 'invalid-design', message: 'This plane cannot be flown.', reasons })
@@ -141,13 +146,34 @@ async function playerEntry(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
   const entry = await getEntry(playerId)
   if (!entry) return noEntry()
 
-  // Only public fields: the raw design and throw stay on the server.
   return json(200, {
+    entryId: await entryIdOf(entry),
     rank: await rankOf(entry.distance),
-    displayName: entry.displayName,
-    distance: entry.distance,
-    silhouette: entry.silhouette,
+    ...publicFields(entry),
   })
+}
+
+async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+  const page = await leaderboardPage(event.queryStringParameters?.cursor)
+  return page ? json(200, page) : invalidCursor()
+}
+
+/**
+ * Flies the entry's stored design and throw again. The simulation is
+ * deterministic, and rescoring keeps stored distances on the current
+ * version, so this is the flight that earned the distance.
+ */
+async function replay(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+  const entryId = event.pathParameters?.entryId
+  if (!isEntryId(entryId)) return unknownEntry()
+
+  const playerId = await playerIdOfEntry(entryId)
+  const entry = playerId === undefined ? undefined : await getEntry(playerId)
+  if (!entry) return unknownEntry()
+
+  const { path } = simulateFlight(entry.design, entry.throw, CALM_CONDITIONS)
+
+  return json(200, { entryId, ...publicFields(entry), flightPath: path })
 }
 
 export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> => {
@@ -155,6 +181,8 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     if (event.routeKey === ROUTE_SUBMIT) return await submit(event)
     if (event.routeKey === ROUTE_RENAME) return await rename(event)
     if (event.routeKey === ROUTE_PLAYER_ENTRY) return await playerEntry(event)
+    if (event.routeKey === ROUTE_LIST) return await list(event)
+    if (event.routeKey === ROUTE_REPLAY) return await replay(event)
     return json(404, { error: 'not-found' })
   } catch {
     return json(500, { error: 'internal', message: 'Internal server error' })

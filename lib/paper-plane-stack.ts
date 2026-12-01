@@ -40,6 +40,15 @@ export class PaperPlaneStack extends Stack {
       nonKeyAttributes: ['displayName', 'silhouette'],
     })
 
+    // The player ID authorises submit and rename, so read endpoints name
+    // entries by a random public entry ID instead. This index maps it back
+    // to the player ID for replays and list cursors.
+    table.addGlobalSecondaryIndex({
+      indexName: 'by-entry',
+      partitionKey: { name: 'entryId', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.KEYS_ONLY,
+    })
+
     const leaderboardFunction = new NodejsFunction(this, 'LeaderboardHandler', {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
@@ -73,6 +82,18 @@ export class PaperPlaneStack extends Stack {
 
     this.httpApi.addRoutes({
       path: '/paper-plane/players/{playerId}',
+      methods: [HttpMethod.GET],
+      integration,
+    })
+
+    this.httpApi.addRoutes({
+      path: '/paper-plane/entries',
+      methods: [HttpMethod.GET],
+      integration,
+    })
+
+    this.httpApi.addRoutes({
+      path: '/paper-plane/entries/{entryId}/replay',
       methods: [HttpMethod.GET],
       integration,
     })
