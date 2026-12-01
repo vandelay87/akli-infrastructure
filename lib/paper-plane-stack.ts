@@ -49,6 +49,17 @@ export class PaperPlaneStack extends Stack {
       projectionType: dynamodb.ProjectionType.KEYS_ONLY,
     })
 
+    // Per-player and per-IP write counters, one item per key and window.
+    // They are worthless once their window is over, so TTL clears them and
+    // nothing is kept if the stack goes.
+    const rateLimitTable = new dynamodb.Table(this, 'RateLimitTable', {
+      tableName: 'paper-plane-rate-limits',
+      partitionKey: { name: 'key', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expiresAt',
+      removalPolicy: RemovalPolicy.DESTROY,
+    })
+
     const leaderboardFunction = new NodejsFunction(this, 'LeaderboardHandler', {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
@@ -57,10 +68,12 @@ export class PaperPlaneStack extends Stack {
       handler: 'handler',
       environment: {
         TABLE_NAME: table.tableName,
+        RATE_LIMIT_TABLE_NAME: rateLimitTable.tableName,
       },
     })
 
     table.grantReadWriteData(leaderboardFunction)
+    rateLimitTable.grant(leaderboardFunction, 'dynamodb:UpdateItem')
 
     const integration = new HttpLambdaIntegration('LeaderboardIntegration', leaderboardFunction)
 
