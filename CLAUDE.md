@@ -32,6 +32,7 @@ Cross-region references are enabled so the main stack can consume the certificat
 
 - Stacks live in `lib/` with descriptive names (`*-stack.ts`)
 - CDK app entry point is `bin/akli-infrastructure.ts`
+- Owner-run admin scripts live in `scripts/`, run with ts-node through a `pnpm` script, and are tested in `test/scripts/`
 - All resources are tagged (Owner, CostCenter, Project, Environment, ManagedBy)
 - IAM credentials are stored in Secrets Manager, never hardcoded
 - Use `--all` flag when running `cdk diff` or `cdk deploy` (multi-stack app)

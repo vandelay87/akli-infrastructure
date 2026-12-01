@@ -116,7 +116,7 @@ Between steps 2 and 3, players on the old game get "please reload" when they sub
 
 ## Paper Plane moderation
 
-There is no admin UI. To moderate the leaderboard, run the moderation script locally with AWS credentials that can write the `paper-plane-entries` table (region `eu-west-2` unless `AWS_REGION` says otherwise):
+There is no admin UI. To moderate the leaderboard, run the moderation script locally with AWS credentials that can write the `paper-plane-entries` table in `eu-west-2`:
 
 ```bash
 pnpm paper-plane:moderate delete <playerId>

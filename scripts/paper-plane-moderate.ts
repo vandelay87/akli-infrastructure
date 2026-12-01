@@ -10,7 +10,8 @@ import { checkDisplayName } from '../lambda/paper-plane-names'
 
 const TABLE_NAME = 'paper-plane-entries'
 
-const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: process.env.AWS_REGION ?? 'eu-west-2' }))
+// The table lives only in eu-west-2 (PaperPlaneStack), whatever region the shell is set to.
+const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' }))
 
 export interface Outcome {
   code: number
@@ -74,7 +75,8 @@ export async function moderate(args: string[], now: () => string): Promise<Outco
 if (require.main === module) {
   moderate(process.argv.slice(2), () => new Date().toISOString()).then(
     ({ code, message }) => {
-      ;(code === 0 ? console.log : console.error)(message)
+      if (code === 0) console.log(message)
+      else console.error(message)
       process.exitCode = code
     },
     (error: unknown) => {
