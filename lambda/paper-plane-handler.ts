@@ -2,6 +2,7 @@ import type { Design, Throw } from '@akli-dev/paper-plane'
 import {
   CALM_CONDITIONS,
   deriveSilhouette,
+  isValidThrow,
   SIMULATION_VERSION,
   simulateFlight,
   validateDesign,
@@ -19,9 +20,6 @@ const ROUTE_REPLAY = 'GET /paper-plane/entries/{entryId}/replay'
 
 /** Player IDs are `crypto.randomUUID()` values minted by the browser. */
 const PLAYER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-const THROW_ANGLE_RANGE = [-30, 60] as const
-const THROW_POWER_RANGE = [0, 100] as const
 
 function json(statusCode: number, body: unknown): APIGatewayProxyStructuredResultV2 {
   return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
@@ -42,10 +40,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isWholeIn(value: unknown, [min, max]: readonly [number, number]): value is number {
-  return Number.isInteger(value) && (value as number) >= min && (value as number) <= max
-}
-
 function parseBody(event: APIGatewayProxyEventV2): Record<string, unknown> | undefined {
   if (!event.body) return undefined
   try {
@@ -61,15 +55,14 @@ function isPlayerId(value: unknown): value is string {
   return typeof value === 'string' && PLAYER_ID.test(value)
 }
 
-/** A throw on the rounding grid the game produces: 0.5° angles and whole-percent power. */
+/**
+ * A throw on the grid the game produces (0.5° angles, whole-percent power,
+ * whole-centimetre release height), keeping only a throw's fields.
+ */
 function asThrow(value: unknown): Throw | undefined {
-  if (!isObject(value)) return undefined
-  const { angle, power } = value
-  if (typeof angle !== 'number' || !isWholeIn(angle * 2, [THROW_ANGLE_RANGE[0] * 2, THROW_ANGLE_RANGE[1] * 2])) {
-    return undefined
-  }
-  if (!isWholeIn(power, THROW_POWER_RANGE)) return undefined
-  return { angle, power }
+  if (!isValidThrow(value)) return undefined
+  const { angle, power, releaseHeight } = value
+  return { angle, power, releaseHeight }
 }
 
 async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
@@ -97,7 +90,9 @@ async function submit(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
   if (!thrown) {
     return json(400, {
       error: 'invalid-throw',
-      message: 'Throws need an angle from -30° to 60° in 0.5° steps and a power from 0 to 100 in 1% steps.',
+      message:
+        'Throws need an angle from -30° to 60° in 0.5° steps, a power from 0 to 100 in 1% steps ' +
+        'and a release height from 50 to 220 cm in whole centimetres.',
     })
   }
 
