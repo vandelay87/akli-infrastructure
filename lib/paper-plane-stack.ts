@@ -40,9 +40,9 @@ export class PaperPlaneStack extends Stack {
       nonKeyAttributes: ['displayName', 'silhouette'],
     })
 
-    // Read endpoints name entries by a public entry ID (a hash of the player
-    // ID, which authorises submit and rename). This index maps it back to
-    // the player ID for replays and list cursors.
+    // The player ID authorises submit and rename, so read endpoints name
+    // entries by a random public entry ID instead. This index maps it back
+    // to the player ID for replays and list cursors.
     table.addGlobalSecondaryIndex({
       indexName: 'by-entry',
       partitionKey: { name: 'entryId', type: dynamodb.AttributeType.STRING },

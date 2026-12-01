@@ -1,7 +1,13 @@
-import { createHash } from 'node:crypto'
 import { CALM_CONDITIONS, simulateFlight } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
+import {
+  BatchGetCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { mockClient } from 'aws-sdk-client-mock'
 
@@ -30,10 +36,7 @@ const validDesign = {
 
 const validThrow = { angle: 10, power: 60 }
 
-/** The public entry ID: the first 128 bits of the player ID's SHA-256, in hex. */
-function entryIdFor(playerId: string): string {
-  return createHash('sha256').update(playerId).digest('hex').slice(0, 32)
-}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** The fields an entry keeps private: none may appear in a read response. */
 const PRIVATE_FIELDS = ['playerId', 'design', 'noseFolds', 'elevatorBend', 'wingtipFold', 'throw', 'angle', 'power']
@@ -82,6 +85,51 @@ function submission(overrides: Record<string, unknown> = {}): Record<string, unk
 
 function bodyOf(result: APIGatewayProxyStructuredResultV2): Record<string, unknown> {
   return JSON.parse(result.body as string)
+}
+
+const ENTRY_ID = '9d3c4b2a-1e5f-4a6b-8c7d-0e1f2a3b4c5d'
+
+/**
+ * Serves the mocked client from an in-memory table, the way DynamoDB would:
+ * reads, entry ID assignment, rank counts, and the by-distance (furthest
+ * first, ties in a fixed order) and by-entry indexes. Index queries return
+ * whole items, a superset of what the indexes project, so tests also show
+ * the handler never passes private fields on.
+ */
+function serveTable(items: Record<string, unknown>[]): Map<string, Record<string, unknown>> {
+  const table = new Map(items.map((item) => [item.playerId as string, { ...item }]))
+  const byDistance = () =>
+    [...table.values()].sort(
+      (a, b) => (b.distance as number) - (a.distance as number) || String(b.playerId).localeCompare(String(a.playerId)),
+    )
+
+  ddbMock.on(QueryCommand).callsFake((input) => {
+    const values = input.ExpressionAttributeValues
+    if (input.Select === 'COUNT') {
+      return { Count: byDistance().filter((item) => (item.distance as number) > values[':distance']).length }
+    }
+    if (input.IndexName === 'by-entry') {
+      const match = [...table.values()].find((item) => item.entryId === values[':entryId'])
+      return { Items: match ? [{ playerId: match.playerId, entryId: match.entryId }] : [] }
+    }
+    const ordered = byDistance()
+    const start = input.ExclusiveStartKey
+      ? ordered.findIndex((item) => item.playerId === input.ExclusiveStartKey.playerId) + 1
+      : 0
+    return { Items: ordered.slice(start, start + input.Limit) }
+  })
+  ddbMock.on(GetCommand).callsFake((input) => ({ Item: table.get(input.Key.playerId) }))
+  ddbMock.on(BatchGetCommand).callsFake((input) => {
+    const [[tableName, { Keys }]] = Object.entries(input.RequestItems) as [string, { Keys: { playerId: string }[] }][]
+    return { Responses: { [tableName]: Keys.map((key) => table.get(key.playerId)).filter(Boolean) } }
+  })
+  ddbMock.on(UpdateCommand).callsFake((input) => {
+    const item = table.get(input.Key.playerId)
+    if (!item) throw new ConditionalCheckFailedException({ message: 'no', $metadata: {} })
+    item.entryId ??= input.ExpressionAttributeValues[':entryId']
+    return { Attributes: { entryId: item.entryId } }
+  })
+  return table
 }
 
 describe('Paper Plane Lambda handler', () => {
@@ -163,8 +211,11 @@ describe('Paper Plane Lambda handler', () => {
         ':design': validDesign,
         ':throw': validThrow,
         ':simulationVersion': SERVER_VERSION,
-        ':entryId': entryIdFor(PLAYER_ID),
+        ':entryId': expect.stringMatching(UUID),
       })
+      // A random public ID, unrelated to the player ID and kept once set.
+      expect(input.ExpressionAttributeValues?.[':entryId']).not.toBe(PLAYER_ID)
+      expect(input.UpdateExpression).toContain('entryId = if_not_exists(entryId, :entryId)')
       expect(input.ConditionExpression).toBe('attribute_not_exists(playerId) OR #distance < :distance')
     })
 
@@ -276,11 +327,7 @@ describe('Paper Plane Lambda handler', () => {
       expect(bodyOf(result)).toEqual({ displayName: 'Captain Fold' })
       const input = ddbMock.commandCalls(UpdateCommand)[0].args[0].input
       expect(input.Key).toEqual({ playerId: PLAYER_ID })
-      // Renaming also gives an entry stored before entry IDs existed its public ID.
-      expect(input.ExpressionAttributeValues).toMatchObject({
-        ':displayName': 'Captain Fold',
-        ':entryId': entryIdFor(PLAYER_ID),
-      })
+      expect(input.ExpressionAttributeValues).toMatchObject({ ':displayName': 'Captain Fold' })
       expect(input.ConditionExpression).toBe('attribute_exists(playerId)')
     })
 
@@ -328,6 +375,7 @@ describe('Paper Plane Lambda handler', () => {
       ddbMock.on(GetCommand).resolves({
         Item: {
           playerId: PLAYER_ID,
+          entryId: ENTRY_ID,
           board: 'all',
           displayName: 'Ace Pilot',
           design: validDesign,
@@ -345,7 +393,7 @@ describe('Paper Plane Lambda handler', () => {
 
       expect(result.statusCode).toBe(200)
       expect(bodyOf(result)).toEqual({
-        entryId: entryIdFor(PLAYER_ID),
+        entryId: ENTRY_ID,
         rank: 12,
         displayName: 'Ace Pilot',
         distance: 42.5,
@@ -354,6 +402,17 @@ describe('Paper Plane Lambda handler', () => {
       for (const field of [...PRIVATE_FIELDS, PLAYER_ID]) {
         expect(result.body).not.toContain(field)
       }
+    })
+
+    it('gives an entry stored before entry IDs existed a random one, and keeps it', async () => {
+      serveTable([{ playerId: PLAYER_ID, board: 'all', displayName: 'Ace Pilot', distance: 42.5, silhouette }])
+
+      const first = bodyOf(await handler(entryEvent(PLAYER_ID)))
+      const second = bodyOf(await handler(entryEvent(PLAYER_ID)))
+
+      expect(first.entryId).toEqual(expect.stringMatching(UUID))
+      expect(first.entryId).not.toBe(PLAYER_ID)
+      expect(second.entryId).toBe(first.entryId)
     })
 
     it('returns 404 when the player has no entry', async () => {
@@ -376,68 +435,25 @@ describe('Paper Plane Lambda handler', () => {
   describe('GET /paper-plane/entries', () => {
     const silhouette = { wing: [{ x: 0, y: 100 }, { x: 100, y: 100 }, { x: 100, y: 180 }, { x: 0, y: 180 }] }
 
-    /** A board row as the by-distance index holds it: keys plus public fields only. */
-    function row(n: number, distance: number): Record<string, unknown> {
-      const playerId = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-      return { playerId, board: 'all', distance, displayName: `Pilot ${n}`, silhouette }
+    /** A stored entry, private fields and all; `legacy` entries predate entry IDs. */
+    function entry(n: number, distance: number, { legacy = false } = {}): Record<string, unknown> {
+      const suffix = String(n).padStart(12, '0')
+      return {
+        playerId: `00000000-0000-4000-8000-${suffix}`,
+        ...(legacy ? {} : { entryId: `eeeeeeee-0000-4000-8000-${suffix}` }),
+        board: 'all',
+        distance,
+        displayName: `Pilot ${n}`,
+        silhouette,
+        design: validDesign,
+        throw: validThrow,
+      }
     }
 
     function listEvent(cursor?: string): APIGatewayProxyEventV2 {
       return makeEvent('GET /paper-plane/entries', {
         rawPath: '/paper-plane/entries',
         queryStringParameters: cursor === undefined ? undefined : { cursor },
-      })
-    }
-
-    it('returns the top 10 entries in distance order with ranks and a cursor for the next page', async () => {
-      // Even if the index ever projected the private fields, the list must not pass them on.
-      const rows: Record<string, unknown>[] = Array.from({ length: 11 }, (_, i) => ({ ...row(i + 1, 100 - i), design: validDesign, throw: validThrow }))
-      ddbMock.on(QueryCommand, { Select: 'COUNT' }).callsFake((input) => ({
-        Count: rows.filter((r) => (r.distance as number) > input.ExpressionAttributeValues[':distance']).length,
-      }))
-      ddbMock.on(QueryCommand, { IndexName: 'by-distance', ScanIndexForward: false }).resolves({ Items: rows })
-
-      const result = await handler(listEvent())
-
-      expect(result.statusCode).toBe(200)
-      const body = bodyOf(result) as { entries: Record<string, unknown>[]; nextCursor?: string }
-      expect(body.entries).toHaveLength(10)
-      expect(body.entries.map((e) => e.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-      expect(body.entries[0]).toEqual({
-        entryId: expect.stringMatching(/^[0-9a-f]{32}$/),
-        rank: 1,
-        displayName: 'Pilot 1',
-        distance: 100,
-        silhouette,
-      })
-      expect(typeof body.nextCursor).toBe('string')
-      for (const field of [...PRIVATE_FIELDS, rows[0].playerId as string]) {
-        expect(result.body).not.toContain(field)
-      }
-    })
-
-    /**
-     * Serves the mocked table from an in-memory board, the way DynamoDB
-     * would: the by-distance index furthest first (ties in a fixed order),
-     * rank counts, and the by-entry lookup.
-     */
-    function serveBoard(rows: Record<string, unknown>[]): void {
-      const ordered = [...rows].sort(
-        (a, b) => (b.distance as number) - (a.distance as number) || String(b.playerId).localeCompare(String(a.playerId)),
-      )
-      ddbMock.on(QueryCommand).callsFake((input) => {
-        const values = input.ExpressionAttributeValues
-        if (input.Select === 'COUNT') {
-          return { Count: ordered.filter((r) => (r.distance as number) > values[':distance']).length }
-        }
-        if (input.IndexName === 'by-entry') {
-          const match = ordered.find((r) => entryIdFor(r.playerId as string) === values[':entryId'])
-          return { Items: match ? [{ playerId: match.playerId, entryId: values[':entryId'] }] : [] }
-        }
-        const start = input.ExclusiveStartKey
-          ? ordered.findIndex((r) => r.playerId === input.ExclusiveStartKey.playerId) + 1
-          : 0
-        return { Items: ordered.slice(start, start + input.Limit) }
       })
     }
 
@@ -458,14 +474,34 @@ describe('Paper Plane Lambda handler', () => {
       return seen
     }
 
+    it('returns the top 10 entries in distance order with ranks and a cursor for the next page, never private fields', async () => {
+      const entries = Array.from({ length: 11 }, (_, i) => entry(i + 1, 100 - i))
+      serveTable(entries)
+
+      const result = await handler(listEvent())
+
+      expect(result.statusCode).toBe(200)
+      const body = bodyOf(result) as { entries: Record<string, unknown>[]; nextCursor?: string }
+      expect(body.entries.map((e) => e.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+      expect(body.entries[0]).toEqual({
+        entryId: entries[0].entryId,
+        rank: 1,
+        displayName: 'Pilot 1',
+        distance: 100,
+        silhouette,
+      })
+      expect(typeof body.nextCursor).toBe('string')
+      for (const field of [...PRIVATE_FIELDS, entries[0].playerId as string]) {
+        expect(result.body).not.toContain(field)
+      }
+    })
+
     it('walks the whole board by following cursors, without gaps or duplicates, ties sharing a rank', async () => {
       const distances = [100, 99, 98, 97, 96, 95, 94, 93, 90, 90, 90, 90, 80, 79, 78, 77, 76, 75, 75, 74, 73, 72, 71, 70, 60]
-      const rows = distances.map((distance, i) => row(i + 1, distance))
-      serveBoard(rows)
+      serveTable(distances.map((distance, i) => entry(i + 1, distance)))
 
       const seen = await walk()
 
-      expect(seen).toHaveLength(25)
       expect(new Set(seen.map((e) => e.entryId)).size).toBe(25)
       expect(seen.map((e) => e.distance)).toEqual(distances)
       expect(seen.map((e) => e.rank)).toEqual([
@@ -473,18 +509,38 @@ describe('Paper Plane Lambda handler', () => {
       ])
     })
 
+    it('walks past entries stored before entry IDs existed, giving each a random entry ID that replays', async () => {
+      // Entries 10 and 20 end their pages, so their cursors must resolve too.
+      const legacy = new Set([3, 10, 20])
+      const table = serveTable(Array.from({ length: 25 }, (_, i) => entry(i + 1, 100 - i, { legacy: legacy.has(i + 1) })))
+
+      const seen = await walk()
+
+      expect(seen).toHaveLength(25)
+      expect(new Set(seen.map((e) => e.entryId)).size).toBe(25)
+      for (const e of seen) expect(e.entryId).toEqual(expect.stringMatching(UUID))
+      const assigned = seen[9].entryId as string
+      expect(table.get('00000000-0000-4000-8000-000000000010')?.entryId).toBe(assigned)
+      expect((await walk())[9].entryId).toBe(assigned)
+
+      const replay = await handler(
+        makeEvent('GET /paper-plane/entries/{entryId}/replay', { pathParameters: { entryId: assigned } }),
+      )
+      expect(replay.statusCode).toBe(200)
+      expect(bodyOf(replay).displayName).toBe('Pilot 10')
+    })
+
     it('gives no cursor on the last page, even when it is exactly full', async () => {
-      serveBoard(Array.from({ length: 10 }, (_, i) => row(i + 1, 50 - i)))
+      serveTable(Array.from({ length: 10 }, (_, i) => entry(i + 1, 50 - i)))
 
-      const result = await handler(listEvent())
+      const body = bodyOf(await handler(listEvent()))
 
-      const body = bodyOf(result)
       expect(body.entries).toHaveLength(10)
       expect(body).not.toHaveProperty('nextCursor')
     })
 
     it('returns an empty board', async () => {
-      serveBoard([])
+      serveTable([])
 
       const result = await handler(listEvent())
 
@@ -495,9 +551,9 @@ describe('Paper Plane Lambda handler', () => {
     it.each([
       ['not base64 JSON', '!!!'],
       ['the wrong shape', Buffer.from(JSON.stringify({ d: 'far', e: 3 })).toString('base64url')],
-      ['an entry no longer on the board', Buffer.from(JSON.stringify({ d: 50, e: 'a'.repeat(32) })).toString('base64url')],
+      ['an entry no longer on the board', Buffer.from(JSON.stringify({ d: 50, e: ENTRY_ID })).toString('base64url')],
     ])('rejects a cursor that is %s', async (_label, cursor) => {
-      serveBoard([row(1, 50)])
+      serveTable([entry(1, 50)])
 
       const result = await handler(listEvent(cursor))
 
@@ -507,7 +563,6 @@ describe('Paper Plane Lambda handler', () => {
   })
 
   describe('GET /paper-plane/entries/{entryId}/replay', () => {
-    const ENTRY_ID = entryIdFor(PLAYER_ID)
     const silhouette = { wing: [{ x: 0, y: 100 }, { x: 100, y: 100 }, { x: 100, y: 180 }, { x: 0, y: 180 }] }
 
     function replayEvent(entryId: string): APIGatewayProxyEventV2 {
@@ -519,12 +574,11 @@ describe('Paper Plane Lambda handler', () => {
 
     it('flies the stored design and throw again and returns the flight path and silhouette, never the design or throw', async () => {
       const flight = simulateFlight(validDesign, validThrow, CALM_CONDITIONS)
-      ddbMock.on(QueryCommand, { IndexName: 'by-entry' }).resolves({ Items: [{ playerId: PLAYER_ID, entryId: ENTRY_ID }] })
-      ddbMock.on(GetCommand, { Key: { playerId: PLAYER_ID } }).resolves({
-        Item: {
+      serveTable([
+        {
           playerId: PLAYER_ID,
-          board: 'all',
           entryId: ENTRY_ID,
+          board: 'all',
           displayName: 'Ace Pilot',
           design: validDesign,
           throw: validThrow,
@@ -532,7 +586,7 @@ describe('Paper Plane Lambda handler', () => {
           silhouette,
           simulationVersion: SERVER_VERSION,
         },
-      })
+      ])
 
       const result = await handler(replayEvent(ENTRY_ID))
 
@@ -553,16 +607,16 @@ describe('Paper Plane Lambda handler', () => {
     })
 
     it('returns 404 for an unknown entry', async () => {
-      ddbMock.on(QueryCommand, { IndexName: 'by-entry' }).resolves({ Items: [] })
+      serveTable([])
 
-      const result = await handler(replayEvent('b'.repeat(32)))
+      const result = await handler(replayEvent(ENTRY_ID))
 
       expect(result.statusCode).toBe(404)
       expect(bodyOf(result).error).toBe('no-entry')
       expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0)
     })
 
-    it.each([['not-hex'], ['A'.repeat(32)], [PLAYER_ID]])('returns 404 for a malformed entry ID (%p) without reading the table', async (entryId) => {
+    it.each([['not-a-uuid'], ['a'.repeat(32)]])('returns 404 for a malformed entry ID (%p) without reading the table', async (entryId) => {
       const result = await handler(replayEvent(entryId))
 
       expect(result.statusCode).toBe(404)

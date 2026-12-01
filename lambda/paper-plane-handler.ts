@@ -8,8 +8,17 @@ import {
 } from '@akli-dev/paper-plane'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { checkDisplayName } from './paper-plane-names'
-import type { BoardPosition, BoardRow } from './paper-plane-store'
-import { boardPage, entryIdOf, getEntry, playerIdOfEntry, putIfBest, rankOf, renameEntry } from './paper-plane-store'
+import type { BoardRow, PageStart } from './paper-plane-store'
+import {
+  boardPage,
+  entryIdOf,
+  entryIdsOf,
+  getEntry,
+  playerIdOfEntry,
+  putIfBest,
+  rankOf,
+  renameEntry,
+} from './paper-plane-store'
 
 const ROUTE_SUBMIT = 'POST /paper-plane/submissions'
 const ROUTE_RENAME = 'PUT /paper-plane/players/{playerId}/name'
@@ -19,11 +28,11 @@ const ROUTE_REPLAY = 'GET /paper-plane/entries/{entryId}/replay'
 
 const PAGE_SIZE = 10
 
-/** Entry IDs are the first 128 bits of a SHA-256, in hex. */
-const ENTRY_ID = /^[0-9a-f]{32}$/
-
-/** Player IDs are `crypto.randomUUID()` values minted by the browser. */
-const PLAYER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/**
+ * Player IDs are `crypto.randomUUID()` values minted by the browser; entry
+ * IDs are minted the same way on the server.
+ */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const THROW_ANGLE_RANGE = [-30, 60] as const
 const THROW_POWER_RANGE = [0, 100] as const
@@ -38,6 +47,7 @@ const invalidName = ({ reason, message }: { reason: string; message: string }) =
 const invalidPlayer = () => json(400, { error: 'invalid-player', message: 'Player ID must be a UUID.' })
 const noEntry = () => json(404, { error: 'no-entry', message: 'This player has no leaderboard entry yet.' })
 const unknownEntry = () => json(404, { error: 'no-entry', message: 'There is no leaderboard entry with this ID.' })
+const invalidCursor = () => json(400, { error: 'invalid-cursor', message: 'Start the leaderboard from the top again.' })
 
 const invalidDesign = (reasons: unknown[]) =>
   json(400, { error: 'invalid-design', message: 'This plane cannot be flown.', reasons })
@@ -61,8 +71,16 @@ function parseBody(event: APIGatewayProxyEventV2): Record<string, unknown> | und
   }
 }
 
-function isPlayerId(value: unknown): value is string {
-  return typeof value === 'string' && PLAYER_ID.test(value)
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID.test(value)
+}
+
+const isPlayerId = isUuid
+const isEntryId = isUuid
+
+/** The fields any reader may see. The raw design and throw stay on the server. */
+function publicFields({ displayName, distance, silhouette }: BoardRow) {
+  return { displayName, distance, silhouette }
 }
 
 /** A throw on the rounding grid the game produces: 0.5° angles and whole-percent power. */
@@ -150,13 +168,10 @@ async function playerEntry(event: APIGatewayProxyEventV2): Promise<APIGatewayPro
   const entry = await getEntry(playerId)
   if (!entry) return noEntry()
 
-  // Only public fields: the raw design and throw stay on the server.
   return json(200, {
-    entryId: entryIdOf(playerId),
+    entryId: await entryIdOf(entry),
     rank: await rankOf(entry.distance),
-    displayName: entry.displayName,
-    distance: entry.distance,
-    silhouette: entry.silhouette,
+    ...publicFields(entry),
   })
 }
 
@@ -167,8 +182,7 @@ interface Cursor {
   e: string
 }
 
-function encodeCursor(row: BoardRow): string {
-  const cursor: Cursor = { d: row.distance, e: entryIdOf(row.playerId) }
+function encodeCursor(cursor: Cursor): string {
   return Buffer.from(JSON.stringify(cursor)).toString('base64url')
 }
 
@@ -197,12 +211,6 @@ async function ranksOf(rows: BoardRow[]): Promise<number[]> {
   return ranks
 }
 
-const invalidCursor = () => json(400, { error: 'invalid-cursor', message: 'Start the leaderboard from the top again.' })
-
-function isEntryId(value: unknown): value is string {
-  return typeof value === 'string' && ENTRY_ID.test(value)
-}
-
 function decodeCursor(raw: string): Cursor | undefined {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString())
@@ -213,8 +221,8 @@ function decodeCursor(raw: string): Cursor | undefined {
   }
 }
 
-/** The board position a cursor names, or undefined when it is malformed or its entry has gone. */
-async function positionOf(raw: string): Promise<BoardPosition | undefined> {
+/** Where the page a cursor names starts, or undefined when it is malformed or its entry has gone. */
+async function pageStartOf(raw: string): Promise<PageStart | undefined> {
   const cursor = decodeCursor(raw)
   if (!cursor) return undefined
   const playerId = await playerIdOfEntry(cursor.e)
@@ -223,26 +231,30 @@ async function positionOf(raw: string): Promise<BoardPosition | undefined> {
 
 async function list(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const raw = event.queryStringParameters?.cursor
-  let after: BoardPosition | undefined
+  let after: PageStart | undefined
   if (raw !== undefined) {
-    after = await positionOf(raw)
+    after = await pageStartOf(raw)
     if (!after) return invalidCursor()
   }
 
   // One extra row says whether another page follows.
   const rows = await boardPage(PAGE_SIZE + 1, after)
-  const page = rows.slice(0, PAGE_SIZE)
+  // The by-distance index cannot project entry IDs without being rebuilt,
+  // so they come from the table. Rows whose entry went meanwhile drop out.
+  const entryIds = await entryIdsOf(rows.slice(0, PAGE_SIZE).map((row) => row.playerId))
+  const page = rows.slice(0, PAGE_SIZE).filter((row) => entryIds.has(row.playerId))
   const ranks = await ranksOf(page)
+  const last = page[page.length - 1]
 
   return json(200, {
     entries: page.map((row, index) => ({
-      entryId: entryIdOf(row.playerId),
+      entryId: entryIds.get(row.playerId),
       rank: ranks[index],
-      displayName: row.displayName,
-      distance: row.distance,
-      silhouette: row.silhouette,
+      ...publicFields(row),
     })),
-    ...(rows.length > PAGE_SIZE ? { nextCursor: encodeCursor(page[page.length - 1]) } : {}),
+    ...(rows.length > PAGE_SIZE && last
+      ? { nextCursor: encodeCursor({ d: last.distance, e: entryIds.get(last.playerId) as string }) }
+      : {}),
   })
 }
 
@@ -261,14 +273,7 @@ async function replay(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStr
 
   const { path } = simulateFlight(entry.design, entry.throw, CALM_CONDITIONS)
 
-  // Only public fields: the raw design and throw stay on the server.
-  return json(200, {
-    entryId,
-    displayName: entry.displayName,
-    distance: entry.distance,
-    silhouette: entry.silhouette,
-    flightPath: path,
-  })
+  return json(200, { entryId, ...publicFields(entry), flightPath: path })
 }
 
 export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> => {
