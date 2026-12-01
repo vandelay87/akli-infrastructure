@@ -76,6 +76,7 @@ CDK_DEFAULT_REGION=eu-west-2
 | `pnpm cdk deploy --all` | Deploy all stacks |
 | `pnpm cdk synth` | Generate CloudFormation templates |
 | `pnpm cdk bootstrap` | Bootstrap CDK in the AWS account |
+| `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
 
 ## CI/CD
 
@@ -112,6 +113,20 @@ Release a physics change in this order:
 3. Deploy the game from paper-plane.
 
 Between steps 2 and 3, players on the old game get "please reload" when they submit. Their personal best stays saved in the browser and is submitted again on the next load.
+
+## Paper Plane moderation
+
+There is no admin UI. To moderate the leaderboard, run the moderation script locally with AWS credentials that can write the `paper-plane-entries` table (region `eu-west-2` unless `AWS_REGION` says otherwise):
+
+```bash
+pnpm paper-plane:moderate delete <playerId>
+pnpm paper-plane:moderate rename <playerId> <new display name>
+```
+
+- `delete` removes the player's entry and prints the name and distance it had. It is not a ban: the player can submit again.
+- `rename` applies the API's display-name rules and refuses any name the API would refuse. Everything after the player ID is the new name, so it needs no quotes.
+
+Both exit 1 when the player has no entry or the name is refused, and 2 on bad usage. Entries are keyed by player ID; find one in the table by its display name.
 
 ## Tags
 

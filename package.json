@@ -14,7 +14,8 @@
     "watch": "tsc -w",
     "test": "jest",
     "lint": "eslint .",
-    "cdk": "cdk"
+    "cdk": "cdk",
+    "paper-plane:moderate": "ts-node scripts/paper-plane-moderate.ts"
   },
   "devDependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1118.0",
