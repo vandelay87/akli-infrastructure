@@ -19,7 +19,7 @@ Twelve stacks deployed across regions:
 - **CertificateStack** (us-east-1): Route 53 hosted zone + ACM certificates (CloudFront requires us-east-1)
 - **AkliInfrastructureStack** (eu-west-2): S3 buckets (site, Pokedex, Sandbox, Storybook, PaperPlane), SSR Lambda, CloudFront, Route 53 records, the `cdk-github-actions` IAM user, Secrets Manager, GitHub OIDC provider and per-app deploy roles
 - **PokedexStack** (eu-west-2): DynamoDB table, HTTP API Gateway, Lambda handlers
-- **PaperPlaneStack** (eu-west-2): DynamoDB table (one leaderboard entry per player, `by-distance` and `by-entry` indexes), a TTL'd rate-limit table (per-player and per-IP write counters), HTTP API Gateway, Lambda handler that re-runs the flight simulation from `@akli-dev/paper-plane` (pinned to an exact version)
+- **PaperPlaneStack** (eu-west-2): DynamoDB table (one leaderboard entry per player, `by-distance` and `by-entry` indexes), a TTL'd rate-limit table (per-player and per-IP write counters), HTTP API Gateway, Lambda handler that re-runs the flight simulation from `@akli-dev/paper-plane` (pinned to an exact version), and a rescore Lambda that a CDK Trigger runs on deploy whenever the pin changes (see README "Paper Plane releases")
 - **AuthStack** (eu-west-2): Cognito user pool, HTTP API Gateway, Lambda handlers, JWT authoriser, CloudWatch alarms
 - **RecipeStack** (eu-west-2): DynamoDB table, S3 image bucket, HTTP API Gateway, Lambda handlers (CRUD, image upload, image resizer), JWT authoriser
 - **ImagesStack** (eu-west-2): CloudFront distribution serving `images.akli.dev` from two origins: the recipe-images bucket under `recipes/*` and the site bucket under `blog/*`; origin 403s become 404s via an `errors/*` error page deployed to the recipe-images bucket

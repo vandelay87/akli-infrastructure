@@ -1,3 +1,4 @@
+import * as fs from 'fs'
 import * as path from 'path'
 import type { StackProps } from 'aws-cdk-lib'
 import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib'
@@ -6,6 +7,7 @@ import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb'
 import * as lambda from 'aws-cdk-lib/aws-lambda'
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
+import { Trigger } from 'aws-cdk-lib/triggers'
 import type { Construct } from 'constructs'
 import { applyStackTags } from './utils'
 
@@ -74,6 +76,34 @@ export class PaperPlaneStack extends Stack {
 
     table.grantReadWriteData(leaderboardFunction)
     rateLimitTable.grant(leaderboardFunction, 'dynamodb:UpdateItem')
+
+    // Rescoring: when the pinned core version changes, every stored entry
+    // is re-flown under the new physics during `cdk deploy`. The pin rides
+    // in the environment, so a new pin is a new function version, and the
+    // Trigger runs on every new version. It runs after the new leaderboard
+    // handler is live, so nothing scored under the old physics lands after it.
+    const packageJsonPath = path.join(__dirname, '..', 'package.json')
+    const pinnedCore: string = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).dependencies['@akli-dev/paper-plane']
+
+    const rescoreFunction = new NodejsFunction(this, 'RescoreHandler', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      memorySize: 512,
+      timeout: Duration.minutes(15),
+      entry: path.join(__dirname, '..', 'lambda', 'paper-plane-rescore.ts'),
+      handler: 'handler',
+      environment: {
+        TABLE_NAME: table.tableName,
+        PAPER_PLANE_CORE_VERSION: pinnedCore,
+      },
+    })
+
+    table.grant(rescoreFunction, 'dynamodb:Scan', 'dynamodb:GetItem', 'dynamodb:UpdateItem')
+
+    new Trigger(this, 'RescoreTrigger', {
+      handler: rescoreFunction,
+      timeout: Duration.minutes(15),
+      executeAfter: [table, leaderboardFunction],
+    })
 
     const integration = new HttpLambdaIntegration('LeaderboardIntegration', leaderboardFunction)
 
