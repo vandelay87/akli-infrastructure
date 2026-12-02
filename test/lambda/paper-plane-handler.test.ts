@@ -880,11 +880,49 @@ describe('Paper Plane Lambda handler', () => {
       expect(result.statusCode).toBe(429)
     })
 
-    it('reads the origin secret once, not on every request', async () => {
+    /**
+     * Moves the clock past any origin secret the handler has cached in
+     * earlier tests, so the next request has to read it again.
+     */
+    let cacheLifetimes = 0
+    function pastCachedOriginSecret(): void {
+      cacheLifetimes += 1
+      now = START + cacheLifetimes * 24 * 60 * 60_000
+    }
+
+    it('reads the origin secret once for many requests, not on every request', async () => {
       acceptSubmissions()
+      pastCachedOriginSecret()
       for (let n = 0; n < 3; n++) await handler(submitFrom(`203.0.113.7:${40000 + n}`, playerNumber(n)))
 
-      expect(secretsMock.commandCalls(GetSecretValueCommand).length).toBeLessThanOrEqual(1)
+      expect(secretsMock.commandCalls(GetSecretValueCommand)).toHaveLength(1)
+    })
+
+    it('reads the origin secret again after five minutes, so a rotated secret is picked up', async () => {
+      acceptSubmissions()
+      pastCachedOriginSecret()
+      await handler(submitFrom('203.0.113.7:40000', playerNumber(0)))
+      now += 4 * 60_000
+      await handler(submitFrom('203.0.113.7:40001', playerNumber(1)))
+      now += 2 * 60_000
+      await handler(submitFrom('203.0.113.7:40002', playerNumber(2)))
+
+      expect(secretsMock.commandCalls(GetSecretValueCommand)).toHaveLength(2)
+    })
+
+    it('keeps taking writes when the origin secret cannot be read, limiting them by the connecting address', async () => {
+      acceptSubmissions()
+      secretsMock.on(GetSecretValueCommand).rejects(new Error('Secrets Manager is down'))
+      pastCachedOriginSecret()
+      const throughEdge = (n: number) => {
+        const event = submitFrom(`203.0.113.${n % 250}:${40000 + n}`, playerNumber(n))
+        return { ...event, requestContext: { ...event.requestContext, http: { ...event.requestContext.http, sourceIp: '198.51.100.4' } } }
+      }
+
+      for (let n = 0; n < IP_LIMIT; n++) expect((await handler(throughEdge(n))).statusCode).toBe(200)
+      const result = await handler(throughEdge(IP_LIMIT))
+
+      expect(result.statusCode).toBe(429)
     })
 
     function renameFrom(address: string, playerId: string): APIGatewayProxyEventV2 {

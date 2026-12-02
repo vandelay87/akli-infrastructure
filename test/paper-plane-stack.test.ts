@@ -129,6 +129,8 @@ describe('PaperPlaneStack', () => {
   })
 
   describe('Origin secret', () => {
+    const secretId = () => Object.keys(template.findResources('AWS::SecretsManager::Secret'))[0]
+
     it('generates the secret CloudFront sends as an origin header, so it is never in the repo or template', () => {
       template.hasResourceProperties('AWS::SecretsManager::Secret', {
         Name: 'paper-plane/origin-verify',
@@ -138,22 +140,20 @@ describe('PaperPlaneStack', () => {
     })
 
     it('tells the leaderboard handler which secret to check requests against', () => {
-      const [secretId] = Object.keys(template.findResources('AWS::SecretsManager::Secret'))
       template.hasResourceProperties('AWS::Lambda::Function', {
         MemorySize: 256,
-        Environment: { Variables: Match.objectLike({ ORIGIN_SECRET_ARN: { Ref: secretId } }) },
+        Environment: { Variables: Match.objectLike({ ORIGIN_SECRET_ARN: { Ref: secretId() } }) },
       })
     })
 
     it('lets the leaderboard handler read that secret', () => {
-      const [secretId] = Object.keys(template.findResources('AWS::SecretsManager::Secret'))
       template.hasResourceProperties('AWS::IAM::Policy', {
         PolicyDocument: {
           Statement: Match.arrayWith([
             Match.objectLike({
               Action: Match.arrayWith(['secretsmanager:GetSecretValue']),
               Effect: 'Allow',
-              Resource: { Ref: secretId },
+              Resource: { Ref: secretId() },
             }),
           ]),
         },

@@ -184,6 +184,7 @@ new ApiStack(app, 'ApiStack', {
   authApiUrl: authStack.httpApi.apiEndpoint,
   recipeApiUrl: recipeStack.httpApi.apiEndpoint,
   paperPlaneApiUrl: paperPlaneStack.httpApi.apiEndpoint,
+  paperPlaneOriginSecretName: paperPlaneStack.originSecretName,
   description: 'Shared API infrastructure for api.akli.dev with CloudFront',
 
   tags: {

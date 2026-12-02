@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'crypto'
 import type { Design, Throw } from '@akli-dev/paper-plane'
 import {
   CALM_CONDITIONS,
@@ -8,10 +7,10 @@ import {
   simulateFlight,
   validateDesign,
 } from '@akli-dev/paper-plane'
-import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderboard'
 import { checkDisplayName } from './paper-plane-names'
+import { isFromCloudFront } from './paper-plane-origin'
 import type { Limit } from './paper-plane-rate-limit'
 import { take } from './paper-plane-rate-limit'
 import { rescoreEntry } from './paper-plane-rescore'
@@ -67,50 +66,16 @@ function parseBody(event: APIGatewayProxyEventV2): Record<string, unknown> | und
   }
 }
 
-const secretsClient = new SecretsManagerClient({})
-const ORIGIN_SECRET_ARN = process.env.ORIGIN_SECRET_ARN ?? ''
-
-let originSecret: Promise<string> | undefined
-
-/**
- * The value CloudFront sends as `X-Origin-Verify` on every request through
- * api.akli.dev, read once per container. A failed read is not kept, so the
- * next request tries again.
- */
-function readOriginSecret(): Promise<string> {
-  originSecret ??= secretsClient
-    .send(new GetSecretValueCommand({ SecretId: ORIGIN_SECRET_ARN }))
-    .then(({ SecretString }) => {
-      if (!SecretString) throw new Error('The origin secret is empty')
-      return SecretString
-    })
-    .catch((error: unknown) => {
-      originSecret = undefined
-      throw error
-    })
-  return originSecret
-}
-
-/** Whether the request came through CloudFront, which alone knows the origin secret. */
-async function isFromCloudFront(event: APIGatewayProxyEventV2): Promise<boolean> {
-  const sent = event.headers?.['x-origin-verify']
-  if (!sent) return false
-  const expected = Buffer.from(await readOriginSecret())
-  const actual = Buffer.from(sent)
-  return actual.length === expected.length && timingSafeEqual(actual, expected)
-}
-
 /**
  * The viewer's IP address. Through api.akli.dev, CloudFront connects to the
  * API itself and passes the viewer on as `CloudFront-Viewer-Address`
- * (`ip:port`; an IPv6 address may or may not be bracketed). Anyone can send
- * that header straight to the API's own URL, so it is only trusted on a
- * request that proves it came through CloudFront. Any other request is
- * limited by its connecting address.
+ * (`ip:port`; an IPv6 address may or may not be bracketed). It is only
+ * trusted on a request that proves it came through CloudFront; any other
+ * request is limited by its connecting address.
  */
 async function clientIp(event: APIGatewayProxyEventV2): Promise<string> {
   const viewer = event.headers?.['cloudfront-viewer-address']
-  if (!viewer || !(await isFromCloudFront(event))) return event.requestContext.http.sourceIp
+  if (!viewer || !(await isFromCloudFront(event.headers, Date.now()))) return event.requestContext.http.sourceIp
   return viewer.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')
 }
 

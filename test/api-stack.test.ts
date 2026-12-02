@@ -32,6 +32,7 @@ function createTestStack(): Template {
     authApiUrl: 'https://xyz789.execute-api.eu-west-2.amazonaws.com',
     recipeApiUrl: 'https://recipe123.execute-api.eu-west-2.amazonaws.com',
     paperPlaneApiUrl: 'https://plane456.execute-api.eu-west-2.amazonaws.com',
+    paperPlaneOriginSecretName: 'paper-plane/origin-verify',
     tags: {
       Project: 'akli-api',
       Environment: 'production',

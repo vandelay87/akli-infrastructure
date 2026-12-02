@@ -7,7 +7,6 @@ import * as route53 from 'aws-cdk-lib/aws-route53'
 import * as targets from 'aws-cdk-lib/aws-route53-targets'
 import type { Construct } from 'constructs'
 import { createCachePolicy, createSecurityHeadersPolicy } from './cdn-policies'
-import { PAPER_PLANE_ORIGIN_SECRET_NAME } from './paper-plane-stack'
 import { applyStackTags } from './utils'
 
 const API_DOMAIN_NAME = 'api.akli.dev'
@@ -19,6 +18,8 @@ interface ApiStackProps extends StackProps {
   authApiUrl: string
   recipeApiUrl: string
   paperPlaneApiUrl: string
+  /** Secrets Manager secret CloudFront sends to the Paper Plane API as `X-Origin-Verify`. */
+  paperPlaneOriginSecretName: string
 }
 
 /**
@@ -30,7 +31,7 @@ export class ApiStack extends Stack {
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props)
 
-    const { hostedZone, apiCertificate, pokedexApiUrl, authApiUrl, recipeApiUrl, paperPlaneApiUrl } = props
+    const { hostedZone, apiCertificate, pokedexApiUrl, authApiUrl, recipeApiUrl, paperPlaneApiUrl, paperPlaneOriginSecretName } = props
 
     // Extract the domain from the API Gateway URL (strip "https://")
     const pokedexApiDomain = Fn.select(2, Fn.split('/', pokedexApiUrl))
@@ -56,14 +57,13 @@ export class ApiStack extends Stack {
     // Paper Plane leaderboard API origin
     const paperPlaneApiDomain = Fn.select(2, Fn.split('/', paperPlaneApiUrl))
 
-    // The API's own execute-api URL is public, so CloudFront proves a request
-    // came through api.akli.dev with a secret header. Only then does the
-    // handler trust CloudFront-Viewer-Address for its per-IP rate limit.
-    // The value is a dynamic reference CloudFormation resolves at deploy.
+    // Proves to the handler that a request came through api.akli.dev (see
+    // lambda/paper-plane-origin.ts). A dynamic reference CloudFormation
+    // resolves at deploy, so the template never holds the secret itself.
     const paperPlaneOrigin = new origins.HttpOrigin(paperPlaneApiDomain, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
       customHeaders: {
-        'X-Origin-Verify': SecretValue.secretsManager(PAPER_PLANE_ORIGIN_SECRET_NAME).unsafeUnwrap(),
+        'X-Origin-Verify': SecretValue.secretsManager(paperPlaneOriginSecretName).unsafeUnwrap(),
       },
     })
 
