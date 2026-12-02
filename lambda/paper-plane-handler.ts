@@ -10,6 +10,7 @@ import {
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderboard'
 import { checkDisplayName } from './paper-plane-names'
+import { isFromCloudFront } from './paper-plane-origin'
 import type { Limit } from './paper-plane-rate-limit'
 import { take } from './paper-plane-rate-limit'
 import { rescoreEntry } from './paper-plane-rescore'
@@ -68,12 +69,13 @@ function parseBody(event: APIGatewayProxyEventV2): Record<string, unknown> | und
 /**
  * The viewer's IP address. Through api.akli.dev, CloudFront connects to the
  * API itself and passes the viewer on as `CloudFront-Viewer-Address`
- * (`ip:port`; an IPv6 address may or may not be bracketed). A request
- * straight to the API has none, and is limited by its connecting address.
+ * (`ip:port`; an IPv6 address may or may not be bracketed). It is only
+ * trusted on a request that proves it came through CloudFront; any other
+ * request is limited by its connecting address.
  */
-function clientIp(event: APIGatewayProxyEventV2): string {
+async function clientIp(event: APIGatewayProxyEventV2): Promise<string> {
   const viewer = event.headers?.['cloudfront-viewer-address']
-  if (!viewer) return event.requestContext.http.sourceIp
+  if (!viewer || !(await isFromCloudFront(event.headers, Date.now()))) return event.requestContext.http.sourceIp
   return viewer.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')
 }
 
@@ -83,7 +85,7 @@ async function limit(key: string, max: Limit): Promise<APIGatewayProxyStructured
   return allowance.allowed ? undefined : rateLimited(allowance.retryAfterSeconds)
 }
 
-const limitIp = (event: APIGatewayProxyEventV2) => limit(`ip#${clientIp(event)}`, IP_LIMIT)
+const limitIp = async (event: APIGatewayProxyEventV2) => limit(`ip#${await clientIp(event)}`, IP_LIMIT)
 const limitPlayer = (playerId: string) => limit(`player#${playerId}`, PLAYER_LIMIT)
 
 function isPlayerId(value: unknown): value is string {

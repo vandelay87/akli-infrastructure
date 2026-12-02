@@ -1,5 +1,6 @@
 import { CALM_CONDITIONS, simulateFlight } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException, DynamoDBClient, UpdateItemCommand } from '@aws-sdk/client-dynamodb'
+import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager'
 import {
   BatchGetCommand,
   DynamoDBDocumentClient,
@@ -13,9 +14,14 @@ import { mockClient } from 'aws-sdk-client-mock'
 
 const ddbMock = mockClient(DynamoDBDocumentClient)
 const rateMock = mockClient(DynamoDBClient)
+const secretsMock = mockClient(SecretsManagerClient)
 
 process.env.TABLE_NAME = 'test-paper-plane-entries'
 process.env.RATE_LIMIT_TABLE_NAME = 'test-paper-plane-rate-limits'
+process.env.ORIGIN_SECRET_ARN = 'arn:aws:secretsmanager:eu-west-2:123456789012:secret:paper-plane/origin-verify-AbCdEf'
+
+/** The secret CloudFront sends as the `X-Origin-Verify` origin header. */
+const ORIGIN_SECRET = 'cloudfront-origin-secret'
 
 // Import handler after mock setup
 import { handler } from '../../lambda/paper-plane-handler'
@@ -159,6 +165,10 @@ describe('Paper Plane Lambda handler', () => {
   beforeEach(() => {
     ddbMock.reset()
     rateMock.reset()
+    secretsMock.reset()
+    secretsMock
+      .on(GetSecretValueCommand, { SecretId: process.env.ORIGIN_SECRET_ARN })
+      .resolves({ SecretString: ORIGIN_SECRET })
     serveCounters()
     now = START
     jest.spyOn(Date, 'now').mockImplementation(() => now)
@@ -759,10 +769,26 @@ describe('Paper Plane Lambda handler', () => {
     /** A distinct player for each n, so only the IP limit can bite. */
     const playerNumber = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
+    /** The headers CloudFront adds for the viewer at `address` (ip:port). */
+    const throughCloudFront = (address: string) => ({
+      'cloudfront-viewer-address': address,
+      'x-origin-verify': ORIGIN_SECRET,
+    })
+
     /** A submission as CloudFront passes it on, from the viewer at `address` (ip:port). */
     function submitFrom(address: string, playerId: string): APIGatewayProxyEventV2 {
       const event = submitEvent(submission({ playerId }))
-      return { ...event, headers: { 'cloudfront-viewer-address': address } }
+      return { ...event, headers: throughCloudFront(address) }
+    }
+
+    /** A submission sent straight to the API from `sourceIp`, with whatever headers it chose. */
+    function submitDirect(sourceIp: string, playerId: string, headers: Record<string, string>): APIGatewayProxyEventV2 {
+      const event = submitEvent(submission({ playerId }))
+      return {
+        ...event,
+        headers,
+        requestContext: { ...event.requestContext, http: { ...event.requestContext.http, sourceIp } },
+      }
     }
 
     function acceptSubmissions(): void {
@@ -837,11 +863,73 @@ describe('Paper Plane Lambda handler', () => {
       expect(result.statusCode).toBe(429)
     })
 
+    it.each([
+      ['no origin header', {}],
+      ['the wrong origin header', { 'x-origin-verify': 'guessed-secret' }],
+    ])('ignores a viewer address sent straight to the API with %s, and limits by the connecting address', async (_label, origin) => {
+      acceptSubmissions()
+      // A fresh forged viewer address on every request.
+      const forged = (n: number) => submitDirect('198.51.100.4', playerNumber(n), {
+        'cloudfront-viewer-address': `203.0.113.${n % 250}:${40000 + n}`,
+        ...origin,
+      })
+
+      for (let n = 0; n < IP_LIMIT; n++) expect((await handler(forged(n))).statusCode).toBe(200)
+      const result = await handler(forged(IP_LIMIT))
+
+      expect(result.statusCode).toBe(429)
+    })
+
+    /**
+     * Moves the clock past any origin secret the handler has cached in
+     * earlier tests, so the next request has to read it again.
+     */
+    let cacheLifetimes = 0
+    function pastCachedOriginSecret(): void {
+      cacheLifetimes += 1
+      now = START + cacheLifetimes * 24 * 60 * 60_000
+    }
+
+    it('reads the origin secret once for many requests, not on every request', async () => {
+      acceptSubmissions()
+      pastCachedOriginSecret()
+      for (let n = 0; n < 3; n++) await handler(submitFrom(`203.0.113.7:${40000 + n}`, playerNumber(n)))
+
+      expect(secretsMock.commandCalls(GetSecretValueCommand)).toHaveLength(1)
+    })
+
+    it('reads the origin secret again after five minutes, so a rotated secret is picked up', async () => {
+      acceptSubmissions()
+      pastCachedOriginSecret()
+      await handler(submitFrom('203.0.113.7:40000', playerNumber(0)))
+      now += 4 * 60_000
+      await handler(submitFrom('203.0.113.7:40001', playerNumber(1)))
+      now += 2 * 60_000
+      await handler(submitFrom('203.0.113.7:40002', playerNumber(2)))
+
+      expect(secretsMock.commandCalls(GetSecretValueCommand)).toHaveLength(2)
+    })
+
+    it('keeps taking writes when the origin secret cannot be read, limiting them by the connecting address', async () => {
+      acceptSubmissions()
+      secretsMock.on(GetSecretValueCommand).rejects(new Error('Secrets Manager is down'))
+      pastCachedOriginSecret()
+      const throughEdge = (n: number) => {
+        const event = submitFrom(`203.0.113.${n % 250}:${40000 + n}`, playerNumber(n))
+        return { ...event, requestContext: { ...event.requestContext, http: { ...event.requestContext.http, sourceIp: '198.51.100.4' } } }
+      }
+
+      for (let n = 0; n < IP_LIMIT; n++) expect((await handler(throughEdge(n))).statusCode).toBe(200)
+      const result = await handler(throughEdge(IP_LIMIT))
+
+      expect(result.statusCode).toBe(429)
+    })
+
     function renameFrom(address: string, playerId: string): APIGatewayProxyEventV2 {
       return makeEvent('PUT /paper-plane/players/{playerId}/name', {
         rawPath: `/paper-plane/players/${playerId}/name`,
         pathParameters: { playerId },
-        headers: { 'cloudfront-viewer-address': address },
+        headers: throughCloudFront(address),
         body: JSON.stringify({ displayName: 'Captain Fold' }),
       })
     }

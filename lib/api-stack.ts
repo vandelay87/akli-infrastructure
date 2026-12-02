@@ -1,5 +1,5 @@
 import type { StackProps } from 'aws-cdk-lib';
-import { CfnOutput, Duration, Fn, Stack } from 'aws-cdk-lib'
+import { CfnOutput, Duration, Fn, SecretValue, Stack } from 'aws-cdk-lib'
 import type * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager'
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront'
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins'
@@ -18,6 +18,8 @@ interface ApiStackProps extends StackProps {
   authApiUrl: string
   recipeApiUrl: string
   paperPlaneApiUrl: string
+  /** Secrets Manager secret CloudFront sends to the Paper Plane API as `X-Origin-Verify`. */
+  paperPlaneOriginSecretName: string
 }
 
 /**
@@ -29,7 +31,7 @@ export class ApiStack extends Stack {
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props)
 
-    const { hostedZone, apiCertificate, pokedexApiUrl, authApiUrl, recipeApiUrl, paperPlaneApiUrl } = props
+    const { hostedZone, apiCertificate, pokedexApiUrl, authApiUrl, recipeApiUrl, paperPlaneApiUrl, paperPlaneOriginSecretName } = props
 
     // Extract the domain from the API Gateway URL (strip "https://")
     const pokedexApiDomain = Fn.select(2, Fn.split('/', pokedexApiUrl))
@@ -55,8 +57,14 @@ export class ApiStack extends Stack {
     // Paper Plane leaderboard API origin
     const paperPlaneApiDomain = Fn.select(2, Fn.split('/', paperPlaneApiUrl))
 
+    // Proves to the handler that a request came through api.akli.dev (see
+    // lambda/paper-plane-origin.ts). A dynamic reference CloudFormation
+    // resolves at deploy, so the template never holds the secret itself.
     const paperPlaneOrigin = new origins.HttpOrigin(paperPlaneApiDomain, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+      customHeaders: {
+        'X-Origin-Verify': SecretValue.secretsManager(paperPlaneOriginSecretName).unsafeUnwrap(),
+      },
     })
 
     // Cache policy: 5-minute TTL, forward all query strings

@@ -32,6 +32,7 @@ function createTestStack(): Template {
     authApiUrl: 'https://xyz789.execute-api.eu-west-2.amazonaws.com',
     recipeApiUrl: 'https://recipe123.execute-api.eu-west-2.amazonaws.com',
     paperPlaneApiUrl: 'https://plane456.execute-api.eu-west-2.amazonaws.com',
+    paperPlaneOriginSecretName: 'paper-plane/origin-verify',
     tags: {
       Project: 'akli-api',
       Environment: 'production',
@@ -246,6 +247,32 @@ describe('ApiStack', () => {
           ]),
         }),
       })
+    })
+
+    it('proves Paper Plane requests came through CloudFront with an origin header resolved from Secrets Manager at deploy', () => {
+      template.hasResourceProperties('AWS::CloudFront::Distribution', {
+        DistributionConfig: Match.objectLike({
+          Origins: Match.arrayWith([
+            Match.objectLike({
+              DomainName: 'plane456.execute-api.eu-west-2.amazonaws.com',
+              OriginCustomHeaders: [
+                {
+                  HeaderName: 'X-Origin-Verify',
+                  HeaderValue: '{{resolve:secretsmanager:paper-plane/origin-verify:SecretString:::}}',
+                },
+              ],
+            }),
+          ]),
+        }),
+      })
+    })
+
+    it('sends no origin secret to the other APIs', () => {
+      const distribution = Object.values(template.findResources('AWS::CloudFront::Distribution'))[0]
+      const origins = distribution.Properties.DistributionConfig.Origins as { DomainName: string; OriginCustomHeaders?: unknown }[]
+      const withHeaders = origins.filter((origin) => origin.OriginCustomHeaders).map((origin) => origin.DomainName)
+
+      expect(withHeaders).toEqual(['plane456.execute-api.eu-west-2.amazonaws.com'])
     })
 
     it('routes /paper-plane/* to the Paper Plane API uncached, for every method, forwarding viewer headers', () => {
