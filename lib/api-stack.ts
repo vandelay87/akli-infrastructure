@@ -1,5 +1,5 @@
 import type { StackProps } from 'aws-cdk-lib';
-import { CfnOutput, Duration, Fn, Stack } from 'aws-cdk-lib'
+import { CfnOutput, Duration, Fn, SecretValue, Stack } from 'aws-cdk-lib'
 import type * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager'
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront'
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins'
@@ -7,6 +7,7 @@ import * as route53 from 'aws-cdk-lib/aws-route53'
 import * as targets from 'aws-cdk-lib/aws-route53-targets'
 import type { Construct } from 'constructs'
 import { createCachePolicy, createSecurityHeadersPolicy } from './cdn-policies'
+import { PAPER_PLANE_ORIGIN_SECRET_NAME } from './paper-plane-stack'
 import { applyStackTags } from './utils'
 
 const API_DOMAIN_NAME = 'api.akli.dev'
@@ -55,8 +56,15 @@ export class ApiStack extends Stack {
     // Paper Plane leaderboard API origin
     const paperPlaneApiDomain = Fn.select(2, Fn.split('/', paperPlaneApiUrl))
 
+    // The API's own execute-api URL is public, so CloudFront proves a request
+    // came through api.akli.dev with a secret header. Only then does the
+    // handler trust CloudFront-Viewer-Address for its per-IP rate limit.
+    // The value is a dynamic reference CloudFormation resolves at deploy.
     const paperPlaneOrigin = new origins.HttpOrigin(paperPlaneApiDomain, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+      customHeaders: {
+        'X-Origin-Verify': SecretValue.secretsManager(PAPER_PLANE_ORIGIN_SECRET_NAME).unsafeUnwrap(),
+      },
     })
 
     // Cache policy: 5-minute TTL, forward all query strings
