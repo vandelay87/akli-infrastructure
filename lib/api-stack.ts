@@ -73,6 +73,17 @@ export class ApiStack extends Stack {
       defaultTtl: Duration.minutes(5),
     })
 
+    // Paper Plane top list: a short TTL caps what repeated reads cost, at the
+    // price of a new best taking up to 30 s to show in the list. The query
+    // string keys each `cursor` page. Origin is in the key because API
+    // Gateway only adds CORS headers when Origin matches plane.akli.dev, so a
+    // response cached for a request without it must not reach the game.
+    const paperPlaneListCachePolicy = createCachePolicy(this, 'PaperPlaneListCachePolicy', {
+      cachePolicyName: 'PaperPlaneListCachePolicy',
+      defaultTtl: Duration.seconds(30),
+      headers: ['Origin'],
+    })
+
     // Origin request policy to forward Host header to API Gateway
     const apiOriginRequestPolicy = new cloudfront.OriginRequestPolicy(this, 'ApiOriginRequestPolicy', {
       originRequestPolicyName: 'ApiOriginRequestPolicy',
@@ -143,8 +154,19 @@ export class ApiStack extends Stack {
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           compress: true,
         },
-        // Submissions and renames write, and a player's entry changes with
-        // every new best, so nothing here is cached
+        // The top list only (not /paper-plane/entries/*). Listed before
+        // /paper-plane/*, which would otherwise match it first
+        '/paper-plane/entries': {
+          origin: paperPlaneOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: paperPlaneListCachePolicy,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy: securityHeadersPolicy,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
+          compress: true,
+        },
+        // Submissions and renames write, a player's entry changes with every
+        // new best, and replays are out of scope, so nothing else is cached
         '/paper-plane/*': {
           origin: paperPlaneOrigin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,

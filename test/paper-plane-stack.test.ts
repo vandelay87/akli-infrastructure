@@ -244,6 +244,16 @@ describe('PaperPlaneStack', () => {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey })
     })
 
+    it('throttles the default stage, capping direct execute-api calls as well as CloudFront ones', () => {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+        StageName: '$default',
+        DefaultRouteSettings: Match.objectLike({
+          ThrottlingRateLimit: 20,
+          ThrottlingBurstLimit: 40,
+        }),
+      })
+    })
+
     it('exports the API URL as a CloudFormation output', () => {
       template.hasOutput('PaperPlaneApiUrl', {})
     })
