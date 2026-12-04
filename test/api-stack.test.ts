@@ -326,9 +326,10 @@ describe('ApiStack', () => {
         })
       })
 
-      it('keeps the query string in the cache key so each cursor page is cached separately', () => {
+      it('keys on cursor alone, so each page is cached separately and made-up parameters cannot skip the cache', () => {
         expect(listPolicy().config.ParametersInCacheKeyAndForwardedToOrigin.QueryStringsConfig).toEqual({
-          QueryStringBehavior: 'all',
+          QueryStringBehavior: 'whitelist',
+          QueryStrings: ['cursor'],
         })
       })
 

@@ -74,14 +74,19 @@ export class ApiStack extends Stack {
     })
 
     // Paper Plane top list: a short TTL caps what repeated reads cost, at the
-    // price of a new best taking up to 30 s to show in the list. The query
-    // string keys each `cursor` page. Origin is in the key because API
-    // Gateway only adds CORS headers when Origin matches plane.akli.dev, so a
-    // response cached for a request without it must not reach the game.
-    const paperPlaneListCachePolicy = createCachePolicy(this, 'PaperPlaneListCachePolicy', {
+    // price of a new best taking up to 30 s to show in the list. Only `cursor`
+    // keys a page (the handler reads nothing else), so made-up parameters
+    // can't skip the cache. Origin is in the key because API Gateway only adds
+    // CORS headers when Origin matches plane.akli.dev, so a response cached
+    // for a request without it must not reach the game.
+    const paperPlaneListCachePolicy = new cloudfront.CachePolicy(this, 'PaperPlaneListCachePolicy', {
       cachePolicyName: 'PaperPlaneListCachePolicy',
       defaultTtl: Duration.seconds(30),
-      headers: ['Origin'],
+      maxTtl: Duration.seconds(30),
+      minTtl: Duration.seconds(0),
+      queryStringBehavior: cloudfront.CacheQueryStringBehavior.allowList('cursor'),
+      headerBehavior: cloudfront.CacheHeaderBehavior.allowList('Origin'),
+      cookieBehavior: cloudfront.CacheCookieBehavior.none(),
     })
 
     // Origin request policy to forward Host header to API Gateway

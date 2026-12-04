@@ -137,7 +137,7 @@ export class PaperPlaneStack extends Stack {
     // that skip CloudFront too. Over it, API Gateway answers 429, which the
     // game shows as its "can't load right now" state. HttpApiProps has no
     // stage throttle, so set it on the default stage it already creates.
-    const defaultStage = this.httpApi.defaultStage?.node.defaultChild as CfnStage
+    const defaultStage = this.httpApi.defaultStage!.node.defaultChild as CfnStage
     defaultStage.defaultRouteSettings = {
       throttlingRateLimit: 20,
       throttlingBurstLimit: 40,
