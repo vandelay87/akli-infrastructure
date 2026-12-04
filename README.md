@@ -11,11 +11,11 @@ Twelve CDK stacks deployed across regions:
 | CertificateStack | us-east-1 | Route 53 hosted zone, ACM certificates (required by CloudFront) |
 | AkliInfrastructureStack | eu-west-2 | S3 buckets (site, Pokedex, Sandbox, Storybook, PaperPlane), CloudFront distribution, Route 53 records, IAM users, GitHub OIDC provider, per-app deploy roles |
 | PokedexStack | eu-west-2 | DynamoDB table, HTTP API Gateway, Lambda handlers |
-| PaperPlaneStack | eu-west-2 | DynamoDB entries table, rate-limit table, origin secret for CloudFront's `X-Origin-Verify` header, HTTP API Gateway, Lambda handler for the Paper Plane leaderboard, rescore Lambda run by a CDK Trigger on deploy |
+| PaperPlaneStack | eu-west-2 | DynamoDB entries table, rate-limit table, origin secret for CloudFront's `X-Origin-Verify` header, HTTP API Gateway (throttled to 20 req/s, burst 40, shared by reads and writes), Lambda handler for the Paper Plane leaderboard, rescore Lambda run by a CDK Trigger on deploy |
 | AuthStack | eu-west-2 | Cognito user pool, HTTP API Gateway, Lambda handlers, JWT authoriser, CloudWatch alarms |
 | RecipeStack | eu-west-2 | DynamoDB table, S3 image bucket, HTTP API Gateway, Lambda handlers (CRUD, image upload, image resizer), JWT authoriser |
 | ImagesStack | eu-west-2 | CloudFront distribution for images.akli.dev, OACs, Route 53 records — serves recipe images from the recipe-images bucket under `recipes/*` and blog images from the site bucket (`AkliInfrastructureStack`) under `blog/*` |
-| ApiStack | eu-west-2 | CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs |
+| ApiStack | eu-west-2 | CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs; caches the Paper Plane top list (`/paper-plane/entries`) for 30 s |
 | PokedexSiteStack | eu-west-2 | CloudFront distribution for pokedex.akli.dev, OAC, Route 53 records — serves the Pokedex app from its own bucket root (`AppSiteStack`) |
 | SandboxSiteStack | eu-west-2 | CloudFront distribution for sandbox.akli.dev, OAC, Route 53 records — serves the Sand-box app from its own bucket root (`AppSiteStack`) |
 | StorybookSiteStack | eu-west-2 | CloudFront distribution for storybook.akli.dev, OAC, Route 53 records — serves the `akli-ui` Storybook build from its own bucket root (`AppSiteStack`) |
@@ -127,6 +127,8 @@ pnpm paper-plane:moderate rename <playerId> <new display name>
 - `rename` applies the API's display-name rules and refuses any name the API would refuse. Everything after the player ID is the new name, so it needs no quotes.
 
 Both exit 1 when the player has no entry or the name is refused, and 2 on bad usage. Entries are keyed by player ID; find one in the table by its display name.
+
+The top list is cached at the edge for 30 s, so a deleted or renamed entry can still show there for up to 30 s after the script succeeds.
 
 ## Tags
 
