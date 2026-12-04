@@ -293,6 +293,67 @@ describe('ApiStack', () => {
       })
     })
 
+    describe('Paper Plane top list', () => {
+      type Behavior = { PathPattern: string; TargetOriginId: string }
+
+      const behaviors = (): Behavior[] =>
+        Object.values(template.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig
+          .CacheBehaviors
+
+      const listPolicy = () => {
+        const [logicalId, policy] = Object.entries(template.findResources('AWS::CloudFront::CachePolicy')).find(
+          ([, resource]) => resource.Properties.CachePolicyConfig.Name === 'PaperPlaneListCachePolicy',
+        ) ?? []
+        return { logicalId, config: policy?.Properties.CachePolicyConfig }
+      }
+
+      it('caches GET /paper-plane/entries at the edge with its own 30-second policy', () => {
+        const { logicalId, config } = listPolicy()
+
+        expect(config).toMatchObject({ DefaultTTL: 30, MaxTTL: 30, MinTTL: 0 })
+        template.hasResourceProperties('AWS::CloudFront::Distribution', {
+          DistributionConfig: Match.objectLike({
+            CacheBehaviors: Match.arrayWith([
+              Match.objectLike({
+                PathPattern: '/paper-plane/entries',
+                CachePolicyId: { Ref: logicalId },
+                AllowedMethods: ['GET', 'HEAD', 'OPTIONS'],
+                ResponseHeadersPolicyId: Match.anyValue(),
+                ViewerProtocolPolicy: 'redirect-to-https',
+              }),
+            ]),
+          }),
+        })
+      })
+
+      it('keys on cursor alone, so each page is cached separately and made-up parameters cannot skip the cache', () => {
+        expect(listPolicy().config.ParametersInCacheKeyAndForwardedToOrigin.QueryStringsConfig).toEqual({
+          QueryStringBehavior: 'whitelist',
+          QueryStrings: ['cursor'],
+        })
+      })
+
+      it('keys on Origin, so a response cached without CORS headers is never served to the game', () => {
+        expect(listPolicy().config.ParametersInCacheKeyAndForwardedToOrigin.HeadersConfig).toEqual({
+          HeaderBehavior: 'whitelist',
+          Headers: ['Origin'],
+        })
+      })
+
+      it('sends cache misses to the Paper Plane origin, which carries X-Origin-Verify', () => {
+        const originOf = (pattern: string) => behaviors().find((b) => b.PathPattern === pattern)?.TargetOriginId
+
+        expect(originOf('/paper-plane/entries')).toBeDefined()
+        expect(originOf('/paper-plane/entries')).toBe(originOf('/paper-plane/*'))
+      })
+
+      it('leaves every other Paper Plane path to the uncached catch-all, which is matched after the list', () => {
+        const paperPlane = behaviors().filter((b) => b.PathPattern.startsWith('/paper-plane'))
+
+        expect(paperPlane.map((b) => b.PathPattern)).toEqual(['/paper-plane/entries', '/paper-plane/*'])
+      })
+    })
+
     it('configures the certificate from CertificateStack', () => {
       template.hasResourceProperties('AWS::CloudFront::Distribution', {
         DistributionConfig: Match.objectLike({
