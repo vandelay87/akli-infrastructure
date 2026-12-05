@@ -23,7 +23,7 @@ Twelve stacks deployed across regions:
 - **AuthStack** (eu-west-2): Cognito user pool, HTTP API Gateway (default stage throttled to 5 req/s, burst 10, lower than the others since login is open), Lambda handlers, JWT authoriser, CloudWatch alarms
 - **RecipeStack** (eu-west-2): DynamoDB table, S3 image bucket, HTTP API Gateway (default stage throttled to 20 req/s, burst 40), Lambda handlers (CRUD, image upload, image resizer), JWT authoriser
 - **ImagesStack** (eu-west-2): CloudFront distribution serving `images.akli.dev` from two origins: the recipe-images bucket under `recipes/*` and the site bucket under `blog/*`; origin 403s become 404s via an `errors/*` error page deployed to the recipe-images bucket
-- **ApiStack** (eu-west-2): CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs; caches the Paper Plane top list (`/paper-plane/entries`) for 30 s, everything else under `/paper-plane/*` uncached; caches the public recipe reads (`/recipes`, `/recipes/*`) for 60 s, keyed on Origin, with `/recipes/admin*` uncached and matched first; `/me/*` and `/auth/*` uncached. Every HTTP API's default stage is throttled with `throttleDefaultStage` (`lib/utils.ts`)
+- **ApiStack** (eu-west-2): CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs; caches the Paper Plane top list (`/paper-plane/entries`) for 30 s, everything else under `/paper-plane/*` uncached; caches the public recipe reads (`/recipes`, `/recipes/*`) for 60 s, keyed on Origin, with `/recipes/admin*` uncached and matched first; `/me/*` and `/auth/*` uncached
 - **PokedexSiteStack**, **SandboxSiteStack**, **StorybookSiteStack**, **PaperPlaneSiteStack** (eu-west-2): instances of the reusable `AppSiteStack` (`lib/app-site-stack.ts`), each a CloudFront distribution serving one app's bucket root on its own subdomain (pokedex., sandbox., storybook., plane.akli.dev). New per-app subdomains follow this pattern
 
 Cross-region references are enabled so the main stack can consume the certificate.
@@ -35,6 +35,7 @@ Cross-region references are enabled so the main stack can consume the certificat
 - Owner-run admin scripts live in `scripts/`, run with ts-node through a `pnpm` script, and are tested in `test/scripts/`
 - All resources are tagged (Owner, CostCenter, Project, Environment, ManagedBy)
 - IAM credentials are stored in Secrets Manager, never hardcoded
+- Every HTTP API's default stage is throttled with `throttleDefaultStage` (`lib/utils.ts`), which also caps direct execute-api calls
 - Use `--all` flag when running `cdk diff` or `cdk deploy` (multi-stack app)
 
 ## Deployment

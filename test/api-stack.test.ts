@@ -50,6 +50,26 @@ describe('ApiStack', () => {
     template = createTestStack()
   })
 
+  type Behavior = {
+    PathPattern: string
+    TargetOriginId: string
+    CachePolicyId: unknown
+    OriginRequestPolicyId: unknown
+    AllowedMethods: string[]
+  }
+
+  // The distribution's cache behaviours, in the order CloudFront matches them
+  const behaviors = (): Behavior[] =>
+    Object.values(template.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig
+      .CacheBehaviors
+
+  const cachePolicyNamed = (name: string) => {
+    const [logicalId, policy] = Object.entries(template.findResources('AWS::CloudFront::CachePolicy')).find(
+      ([, resource]) => resource.Properties.CachePolicyConfig.Name === name,
+    ) ?? []
+    return { logicalId, config: policy?.Properties.CachePolicyConfig }
+  }
+
   describe('CloudFront distribution', () => {
     it('creates a distribution with api.akli.dev as the domain name', () => {
       template.hasResourceProperties('AWS::CloudFront::Distribution', {
@@ -192,18 +212,6 @@ describe('ApiStack', () => {
       const CACHING_DISABLED = '4135ea2d-6df8-44a3-9df3-4b5a84be39ad'
       const ALL_VIEWER_EXCEPT_HOST_HEADER = 'b689b0a8-53d0-40ab-baf2-68738e2966ac'
 
-      type Behavior = {
-        PathPattern: string
-        TargetOriginId: string
-        CachePolicyId: unknown
-        OriginRequestPolicyId: unknown
-        AllowedMethods: string[]
-      }
-
-      const behaviors = (): Behavior[] =>
-        Object.values(template.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig
-          .CacheBehaviors
-
       // CloudFront path patterns: `*` is any run of characters (none too), `?`
       // is one. Requests take the first matching behaviour, in list order.
       const matches = (pattern: string, path: string) => {
@@ -212,12 +220,7 @@ describe('ApiStack', () => {
       }
       const behaviorFor = (path: string) => behaviors().find((b) => matches(b.PathPattern, path))
 
-      const readPolicy = () => {
-        const [logicalId, policy] = Object.entries(template.findResources('AWS::CloudFront::CachePolicy')).find(
-          ([, resource]) => resource.Properties.CachePolicyConfig.Name === 'RecipeReadCachePolicy',
-        ) ?? []
-        return { logicalId, config: policy?.Properties.CachePolicyConfig }
-      }
+      const readPolicy = () => cachePolicyNamed('RecipeReadCachePolicy')
 
       it.each(['/recipes', '/recipes/tags', '/recipes/banana-bread'])(
         'caches GET %s for 60 seconds',
@@ -284,40 +287,6 @@ describe('ApiStack', () => {
       })
     })
 
-    it('has a /recipes/* cache behaviour with AllowedMethods.ALLOW_ALL', () => {
-      template.hasResourceProperties('AWS::CloudFront::Distribution', {
-        DistributionConfig: Match.objectLike({
-          CacheBehaviors: Match.arrayWith([
-            Match.objectLike({
-              PathPattern: '/recipes/*',
-              AllowedMethods: [
-                'GET',
-                'HEAD',
-                'OPTIONS',
-                'PUT',
-                'PATCH',
-                'POST',
-                'DELETE',
-              ],
-            }),
-          ]),
-        }),
-      })
-    })
-
-    it('has a /recipes/* cache behaviour that forwards Authorization header', () => {
-      template.hasResourceProperties('AWS::CloudFront::Distribution', {
-        DistributionConfig: Match.objectLike({
-          CacheBehaviors: Match.arrayWith([
-            Match.objectLike({
-              PathPattern: '/recipes/*',
-              OriginRequestPolicyId: Match.anyValue(),
-            }),
-          ]),
-        }),
-      })
-    })
-
     it('has the Paper Plane API Gateway as an origin', () => {
       template.hasResourceProperties('AWS::CloudFront::Distribution', {
         DistributionConfig: Match.objectLike({
@@ -378,18 +347,7 @@ describe('ApiStack', () => {
     })
 
     describe('Paper Plane top list', () => {
-      type Behavior = { PathPattern: string; TargetOriginId: string }
-
-      const behaviors = (): Behavior[] =>
-        Object.values(template.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig
-          .CacheBehaviors
-
-      const listPolicy = () => {
-        const [logicalId, policy] = Object.entries(template.findResources('AWS::CloudFront::CachePolicy')).find(
-          ([, resource]) => resource.Properties.CachePolicyConfig.Name === 'PaperPlaneListCachePolicy',
-        ) ?? []
-        return { logicalId, config: policy?.Properties.CachePolicyConfig }
-      }
+      const listPolicy = () => cachePolicyNamed('PaperPlaneListCachePolicy')
 
       it('caches GET /paper-plane/entries at the edge with its own 30-second policy', () => {
         const { logicalId, config } = listPolicy()
