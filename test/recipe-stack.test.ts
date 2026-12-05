@@ -264,6 +264,16 @@ describe('RecipeStack', () => {
         ProtocolType: 'HTTP',
       })
     })
+
+    it('throttles the default stage, capping direct execute-api calls as well as CloudFront ones', () => {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+        StageName: '$default',
+        DefaultRouteSettings: Match.objectLike({
+          ThrottlingRateLimit: 20,
+          ThrottlingBurstLimit: 40,
+        }),
+      })
+    })
   })
 
   describe('CORS', () => {

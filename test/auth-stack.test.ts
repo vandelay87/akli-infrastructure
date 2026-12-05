@@ -276,6 +276,16 @@ describe('AuthStack', () => {
         RouteKey: 'DELETE /auth/users/{userId}',
       })
     })
+
+    it('throttles the default stage below the other APIs, since its open routes are a password-guessing target', () => {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+        StageName: '$default',
+        DefaultRouteSettings: Match.objectLike({
+          ThrottlingRateLimit: 5,
+          ThrottlingBurstLimit: 10,
+        }),
+      })
+    })
   })
 
   describe('JWT Authoriser', () => {
