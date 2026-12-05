@@ -89,6 +89,24 @@ export class ApiStack extends Stack {
       cookieBehavior: cloudfront.CacheCookieBehavior.none(),
     })
 
+    // Public recipe reads: a short TTL caps what repeated reads cost, at the
+    // price of a publish or unpublish taking up to 60 s to show. No public
+    // read uses a query string, so none is in the key and made-up parameters
+    // can't skip the cache (origin requests still carry them). Origin is in
+    // the key because API Gateway only adds CORS headers when Origin matches
+    // akli.dev, so a response cached for the SSR fetch, which sends none,
+    // must not reach the browser. Authorization stays out of the key: public
+    // reads ignore it, and AllViewerExceptHostHeader forwards it regardless.
+    const recipeReadCachePolicy = new cloudfront.CachePolicy(this, 'RecipeReadCachePolicy', {
+      cachePolicyName: 'RecipeReadCachePolicy',
+      defaultTtl: Duration.seconds(60),
+      maxTtl: Duration.seconds(60),
+      minTtl: Duration.seconds(0),
+      queryStringBehavior: cloudfront.CacheQueryStringBehavior.none(),
+      headerBehavior: cloudfront.CacheHeaderBehavior.allowList('Origin'),
+      cookieBehavior: cloudfront.CacheCookieBehavior.none(),
+    })
+
     // Origin request policy to forward Host header to API Gateway
     const apiOriginRequestPolicy = new cloudfront.OriginRequestPolicy(this, 'ApiOriginRequestPolicy', {
       originRequestPolicyName: 'ApiOriginRequestPolicy',
@@ -141,7 +159,10 @@ export class ApiStack extends Stack {
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           compress: true,
         },
-        '/recipes': {
+        // GET /recipes/admin and /recipes/admin/{id} need a login, so they
+        // are never cached. Listed before /recipes/*, which would otherwise
+        // match them first and serve one admin's response to anyone
+        '/recipes/admin*': {
           origin: recipeOrigin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
@@ -150,10 +171,22 @@ export class ApiStack extends Stack {
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           compress: true,
         },
+        // Public reads (list, tags, one recipe by slug) come from the edge
+        // cache. Writes share these paths: CloudFront never caches them, and
+        // AllViewerExceptHostHeader still forwards their Authorization header
+        '/recipes': {
+          origin: recipeOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: recipeReadCachePolicy,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy: securityHeadersPolicy,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          compress: true,
+        },
         '/recipes/*': {
           origin: recipeOrigin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          cachePolicy: recipeReadCachePolicy,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           responseHeadersPolicy: securityHeadersPolicy,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,

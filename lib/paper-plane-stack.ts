@@ -2,7 +2,6 @@ import * as fs from 'fs'
 import * as path from 'path'
 import type { StackProps } from 'aws-cdk-lib'
 import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib'
-import type { CfnStage } from 'aws-cdk-lib/aws-apigatewayv2'
 import { CorsHttpMethod, HttpApi, HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2'
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations'
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb'
@@ -11,7 +10,7 @@ import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager'
 import { Trigger } from 'aws-cdk-lib/triggers'
 import type { Construct } from 'constructs'
-import { applyStackTags } from './utils'
+import { applyStackTags, DEFAULT_API_THROTTLE, throttleDefaultStage } from './utils'
 
 /**
  * Backend for the Paper Plane leaderboard (plane.akli.dev): one entry per
@@ -133,15 +132,9 @@ export class PaperPlaneStack extends Stack {
       },
     })
 
-    // Hard ceiling on what the API can cost, covering direct execute-api calls
-    // that skip CloudFront too. Over it, API Gateway answers 429, which the
-    // game shows as its "can't load right now" state. HttpApiProps has no
-    // stage throttle, so set it on the default stage it already creates.
-    const defaultStage = this.httpApi.defaultStage!.node.defaultChild as CfnStage
-    defaultStage.defaultRouteSettings = {
-      throttlingRateLimit: 20,
-      throttlingBurstLimit: 40,
-    }
+    // Over the throttle, API Gateway answers 429, which the game shows as its
+    // "can't load right now" state
+    throttleDefaultStage(this.httpApi, DEFAULT_API_THROTTLE)
 
     this.httpApi.addRoutes({
       path: '/paper-plane/submissions',

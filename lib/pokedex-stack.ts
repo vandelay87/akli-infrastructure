@@ -10,7 +10,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda'
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import { Provider } from 'aws-cdk-lib/custom-resources'
 import type { Construct } from 'constructs'
-import { applyStackTags } from './utils'
+import { applyStackTags, DEFAULT_API_THROTTLE, throttleDefaultStage } from './utils'
 
 export class PokedexStack extends Stack {
   public readonly httpApi: HttpApi
@@ -89,6 +89,8 @@ export class PokedexStack extends Stack {
         allowHeaders: ['Content-Type'],
       },
     })
+
+    throttleDefaultStage(this.httpApi, DEFAULT_API_THROTTLE)
 
     this.httpApi.addRoutes({
       path: '/pokedex/pokemon',

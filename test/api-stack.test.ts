@@ -187,16 +187,100 @@ describe('ApiStack', () => {
       })
     })
 
-    it('has a /recipes/* cache behaviour with caching disabled', () => {
-      template.hasResourceProperties('AWS::CloudFront::Distribution', {
-        DistributionConfig: Match.objectLike({
-          CacheBehaviors: Match.arrayWith([
-            Match.objectLike({
-              PathPattern: '/recipes/*',
-              CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
-            }),
-          ]),
-        }),
+    describe('Recipe reads at the edge', () => {
+      // Managed CachingDisabled and AllViewerExceptHostHeader policies
+      const CACHING_DISABLED = '4135ea2d-6df8-44a3-9df3-4b5a84be39ad'
+      const ALL_VIEWER_EXCEPT_HOST_HEADER = 'b689b0a8-53d0-40ab-baf2-68738e2966ac'
+
+      type Behavior = {
+        PathPattern: string
+        TargetOriginId: string
+        CachePolicyId: unknown
+        OriginRequestPolicyId: unknown
+        AllowedMethods: string[]
+      }
+
+      const behaviors = (): Behavior[] =>
+        Object.values(template.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig
+          .CacheBehaviors
+
+      // CloudFront path patterns: `*` is any run of characters (none too), `?`
+      // is one. Requests take the first matching behaviour, in list order.
+      const matches = (pattern: string, path: string) => {
+        const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')
+        return new RegExp(`^${escaped}$`).test(path)
+      }
+      const behaviorFor = (path: string) => behaviors().find((b) => matches(b.PathPattern, path))
+
+      const readPolicy = () => {
+        const [logicalId, policy] = Object.entries(template.findResources('AWS::CloudFront::CachePolicy')).find(
+          ([, resource]) => resource.Properties.CachePolicyConfig.Name === 'RecipeReadCachePolicy',
+        ) ?? []
+        return { logicalId, config: policy?.Properties.CachePolicyConfig }
+      }
+
+      it.each(['/recipes', '/recipes/tags', '/recipes/banana-bread'])(
+        'caches GET %s for 60 seconds',
+        (path) => {
+          const { logicalId, config } = readPolicy()
+
+          expect(config).toMatchObject({ DefaultTTL: 60, MaxTTL: 60, MinTTL: 0 })
+          expect(behaviorFor(path)?.CachePolicyId).toEqual({ Ref: logicalId })
+        },
+      )
+
+      it('keys on Origin, so a response cached without CORS headers (the SSR fetch) never reaches the browser', () => {
+        expect(readPolicy().config.ParametersInCacheKeyAndForwardedToOrigin.HeadersConfig).toEqual({
+          HeaderBehavior: 'whitelist',
+          Headers: ['Origin'],
+        })
+      })
+
+      it('leaves query strings out of the key, since no public read uses one, so made-up parameters cannot skip the cache', () => {
+        expect(readPolicy().config.ParametersInCacheKeyAndForwardedToOrigin.QueryStringsConfig).toEqual({
+          QueryStringBehavior: 'none',
+        })
+      })
+
+      // An admin response cached under /recipes/* would be served to anyone
+      it.each(['/recipes/admin', '/recipes/admin/3f2a9c1e-recipe-id'])(
+        'never caches GET %s, which needs a login',
+        (path) => {
+          const behavior = behaviorFor(path)
+
+          expect(behavior?.CachePolicyId).toBe(CACHING_DISABLED)
+          expect(behavior?.OriginRequestPolicyId).toBe(ALL_VIEWER_EXCEPT_HOST_HEADER)
+          expect(behavior?.TargetOriginId).toBe(behaviorFor('/recipes/banana-bread')?.TargetOriginId)
+        },
+      )
+
+      // CloudFront never caches these methods, and an All-viewer origin request
+      // policy forwards Authorization even on a caching behaviour
+      it.each([
+        ['POST', '/recipes/drafts'],
+        ['PATCH', '/recipes/3f2a9c1e-recipe-id'],
+        ['PATCH', '/recipes/3f2a9c1e-recipe-id/publish'],
+        ['PATCH', '/recipes/3f2a9c1e-recipe-id/unpublish'],
+        ['DELETE', '/recipes/3f2a9c1e-recipe-id'],
+        ['POST', '/recipes/images/upload-url'],
+      ])('sends a logged-in %s %s to the origin with its Authorization header', (method, path) => {
+        const behavior = behaviorFor(path)
+
+        expect(behavior?.AllowedMethods).toContain(method)
+        expect(behavior?.OriginRequestPolicyId).toBe(ALL_VIEWER_EXCEPT_HOST_HEADER)
+        expect(behavior?.TargetOriginId).toBe(behaviorFor('/recipes/banana-bread')?.TargetOriginId)
+      })
+
+      it.each(['/me/recipes', '/auth/login', '/auth/refresh'])('keeps per-user %s uncached', (path) => {
+        expect(behaviorFor(path)?.CachePolicyId).toBe(CACHING_DISABLED)
+      })
+
+      it('matches the uncached admin behaviour before the cached /recipes/* one', () => {
+        const recipes = behaviors()
+          .map((b) => b.PathPattern)
+          .filter((pattern) => pattern.startsWith('/recipes'))
+
+        expect(recipes).toEqual(['/recipes/admin*', '/recipes', '/recipes/*'])
       })
     })
 
