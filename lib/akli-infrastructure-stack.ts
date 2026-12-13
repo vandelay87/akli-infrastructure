@@ -25,9 +25,11 @@ export class AkliInfrastructureStack extends Stack {
   public readonly pokedexBucket: s3.IBucket
   public readonly sandboxBucket: s3.IBucket
   public readonly storybookBucket: s3.IBucket
+  public readonly paperPlaneBucket: s3.IBucket
   public readonly pokedexDeployRole: iam.IRole
   public readonly sandboxDeployRole: iam.IRole
   public readonly storybookDeployRole: iam.IRole
+  public readonly paperPlaneDeployRole: iam.IRole
 
   constructor(scope: Construct, id: string, props: AkliInfrastructureStackProps) {
     super(scope, id, props)
@@ -62,6 +64,9 @@ export class AkliInfrastructureStack extends Stack {
 
     const storybookBucket = createHardenedAppBucket(this, 'StorybookBucket')
     this.storybookBucket = storybookBucket
+
+    const paperPlaneBucket = createHardenedAppBucket(this, 'PaperPlaneBucket')
+    this.paperPlaneBucket = paperPlaneBucket
 
     const securityHeadersPolicy = createSecurityHeadersPolicy(this)
 
@@ -278,6 +283,16 @@ export class AkliInfrastructureStack extends Stack {
     storybookDeployRole.addToPolicy(s3AppAccessStatement(storybookBucket))
     this.storybookDeployRole = storybookDeployRole
 
+    const paperPlaneDeployRole = new iam.Role(this, 'PaperPlaneDeployRole', {
+      roleName: 'paper-plane-deploy',
+      // ID-embedded sub_claim_prefix, verified via
+      // `gh api repos/vandelay87/paper-plane/actions/oidc/customization/sub` (#284).
+      assumedBy: githubDeployPrincipal('repo:vandelay87@20014244/paper-plane@1476562557:ref:refs/heads/main'),
+      description: 'GitHub Actions OIDC deploy role for paper-plane',
+    })
+    paperPlaneDeployRole.addToPolicy(s3AppAccessStatement(paperPlaneBucket))
+    this.paperPlaneDeployRole = paperPlaneDeployRole
+
     // IAM user for CDK GitHub Actions (separate user for infrastructure)
     const cdkUser = new iam.User(this, 'CDKGitHubActionsUser', {
       userName: 'cdk-github-actions',
@@ -359,6 +374,11 @@ export class AkliInfrastructureStack extends Stack {
     new CfnOutput(this, 'StorybookDeployRoleArn', {
       value: storybookDeployRole.roleArn,
       description: 'IAM Role ARN for storybook GitHub Actions OIDC deploys',
+    })
+
+    new CfnOutput(this, 'PaperPlaneDeployRoleArn', {
+      value: paperPlaneDeployRole.roleArn,
+      description: 'IAM Role ARN for paper-plane GitHub Actions OIDC deploys',
     })
   }
 }

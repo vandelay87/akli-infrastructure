@@ -11,7 +11,7 @@ import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager'
 import { Provider } from 'aws-cdk-lib/custom-resources'
 import type { Construct } from 'constructs'
-import { applyStackTags } from './utils'
+import { applyStackTags, throttleDefaultStage } from './utils'
 
 export class AuthStack extends Stack {
   public readonly httpApi: HttpApi
@@ -111,6 +111,10 @@ export class AuthStack extends Stack {
         allowHeaders: ['Content-Type', 'Authorization'],
       },
     })
+
+    // Stricter than the other APIs: login, refresh and confirm-new-password
+    // are open routes, so a lower ceiling also slows password guessing
+    throttleDefaultStage(this.httpApi, { rateLimit: 5, burstLimit: 10 })
 
     // Lambda Functions
     const authHandler = new NodejsFunction(this, 'AuthHandler', {

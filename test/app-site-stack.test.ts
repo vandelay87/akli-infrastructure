@@ -24,7 +24,7 @@ interface AppCase {
   appName: string
   domainName: string
   recordName: string
-  /** Omitted for Pokedex/Sandbox (default DENY); set for Storybook (#255). */
+  /** Omitted for Pokedex/Sandbox/PaperPlane (default DENY); set for Storybook (#255). */
   frameOption?: cloudfront.HeadersFrameOption
 }
 
@@ -37,6 +37,7 @@ const CASES: AppCase[] = [
     recordName: 'storybook',
     frameOption: cloudfront.HeadersFrameOption.SAMEORIGIN,
   },
+  { appName: 'PaperPlane', domainName: 'plane.akli.dev', recordName: 'plane' },
 ]
 
 interface Harness {

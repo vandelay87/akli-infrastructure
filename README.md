@@ -1,25 +1,27 @@
 # akli-infrastructure
 
-AWS CDK infrastructure for [akli.dev](https://akli.dev). Manages static site hosting with S3, CloudFront, Route 53, and ACM.
+AWS CDK infrastructure for [akli.dev](https://akli.dev). Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth, Recipe and Paper Plane APIs, images.akli.dev, Route 53 and ACM.
 
 ## Architecture
 
-Ten CDK stacks deployed across regions:
+Twelve CDK stacks deployed across regions:
 
 | Stack | Region | Resources |
 |-------|--------|-----------|
 | CertificateStack | us-east-1 | Route 53 hosted zone, ACM certificates (required by CloudFront) |
-| AkliInfrastructureStack | eu-west-2 | S3 buckets (site, Pokedex, Sandbox, Storybook), CloudFront distribution, Route 53 records, IAM users, GitHub OIDC provider, per-app deploy roles |
-| PokedexStack | eu-west-2 | DynamoDB table, HTTP API Gateway, Lambda handlers |
-| AuthStack | eu-west-2 | Cognito user pool, HTTP API Gateway, Lambda handlers, JWT authoriser, CloudWatch alarms |
-| RecipeStack | eu-west-2 | DynamoDB table, S3 image bucket, HTTP API Gateway, Lambda handlers (CRUD, image upload, image resizer), JWT authoriser |
+| AkliInfrastructureStack | eu-west-2 | S3 buckets (site, Pokedex, Sandbox, Storybook, PaperPlane), CloudFront distribution, Route 53 records, IAM users, GitHub OIDC provider, per-app deploy roles |
+| PokedexStack | eu-west-2 | DynamoDB table, HTTP API Gateway (throttled to 20 req/s, burst 40), Lambda handlers |
+| PaperPlaneStack | eu-west-2 | DynamoDB entries table, rate-limit table, origin secret for CloudFront's `X-Origin-Verify` header, HTTP API Gateway (throttled to 20 req/s, burst 40, shared by reads and writes), Lambda handler for the Paper Plane leaderboard, rescore Lambda run by a CDK Trigger on deploy |
+| AuthStack | eu-west-2 | Cognito user pool, HTTP API Gateway (throttled to 5 req/s, burst 10), Lambda handlers, JWT authoriser, CloudWatch alarms |
+| RecipeStack | eu-west-2 | DynamoDB table, S3 image bucket, HTTP API Gateway (throttled to 20 req/s, burst 40), Lambda handlers (CRUD, image upload, image resizer), JWT authoriser |
 | ImagesStack | eu-west-2 | CloudFront distribution for images.akli.dev, OACs, Route 53 records — serves recipe images from the recipe-images bucket under `recipes/*` and blog images from the site bucket (`AkliInfrastructureStack`) under `blog/*` |
-| ApiStack | eu-west-2 | CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, and Recipe APIs |
+| ApiStack | eu-west-2 | CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs; caches the Paper Plane top list (`/paper-plane/entries`) for 30 s and the public recipe reads (`/recipes`, `/recipes/*`) for 60 s, with `/recipes/admin*` uncached |
 | PokedexSiteStack | eu-west-2 | CloudFront distribution for pokedex.akli.dev, OAC, Route 53 records — serves the Pokedex app from its own bucket root (`AppSiteStack`) |
 | SandboxSiteStack | eu-west-2 | CloudFront distribution for sandbox.akli.dev, OAC, Route 53 records — serves the Sand-box app from its own bucket root (`AppSiteStack`) |
 | StorybookSiteStack | eu-west-2 | CloudFront distribution for storybook.akli.dev, OAC, Route 53 records — serves the `akli-ui` Storybook build from its own bucket root (`AppSiteStack`) |
+| PaperPlaneSiteStack | eu-west-2 | CloudFront distribution for plane.akli.dev, OAC, Route 53 records — serves the Paper Plane game from its own bucket root (`AppSiteStack`) |
 
-`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack` are all instances of the same reusable `AppSiteStack` class (`lib/app-site-stack.ts`), parameterised per app — the intended pattern for any future per-app subdomain.
+`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`/`PaperPlaneSiteStack` are all instances of the same reusable `AppSiteStack` class (`lib/app-site-stack.ts`), parameterised per app — the intended pattern for any future per-app subdomain.
 
 **Migration complete:** Pokedex and Sand-box have fully cut over from path-based routing (`akli.dev/apps/pokedex`, `akli.dev/apps/sand-box`) to the dedicated subdomains above. The old `apps/pokedex*`/`apps/sand-box*` behaviours and the `subdirectoryIndexHandler` CloudFront Function have been removed from `AkliInfrastructureStack` (see `docs/prds/subdomain-per-app-migration.md`). Stale `apps/pokedex/`/`apps/sand-box/`-prefixed content still needs deleting from `PokedexBucket`/`SandboxBucket` (tracked separately).
 
@@ -35,7 +37,7 @@ Route 53 (akli.dev, www.akli.dev)
 - **Default (SSR):** Lambda Function URL origin with S3 failover (OriginGroup, 5xx), 60s TTL, query string forwarding
 - **Static assets (*.js, *.css, etc.):** S3 origin, optimised caching
 - **images/*:** S3 origin, 30-day default TTL, 365-day max, query string caching
-- **pokedex.akli.dev, sandbox.akli.dev, storybook.akli.dev (own distributions):** each app's bucket root as origin, `errorResponses` (403/404 → `/index.html`, 200) for proper SPA fallback instead of a CloudFront Function
+- **pokedex.akli.dev, sandbox.akli.dev, storybook.akli.dev, plane.akli.dev (own distributions):** each app's bucket root as origin, `errorResponses` (403/404 → `/index.html`, 200) for proper SPA fallback instead of a CloudFront Function
 
 ### Security
 
@@ -74,6 +76,7 @@ CDK_DEFAULT_REGION=eu-west-2
 | `pnpm cdk deploy --all` | Deploy all stacks |
 | `pnpm cdk synth` | Generate CloudFormation templates |
 | `pnpm cdk bootstrap` | Bootstrap CDK in the AWS account |
+| `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
 
 ## CI/CD
 
@@ -85,10 +88,47 @@ GitHub Actions workflow on `.github/workflows/deploy.yml`:
 One IAM user with credentials stored in Secrets Manager, for this repo's own CDK bootstrap/deploy:
 - `cdk-github-actions` — CDK bootstrap and deploy
 
-A GitHub OIDC provider (`token.actions.githubusercontent.com`) and per-app IAM roles let `personal-website`, `pokedex`, `sand-box`, and `akli-ui` (Storybook) deploy without long-lived static credentials — each role trusts only its own repo on `main` and can only touch its own S3 bucket:
-- `personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`
+A GitHub OIDC provider (`token.actions.githubusercontent.com`) and per-app IAM roles let `personal-website`, `pokedex`, `sand-box`, `akli-ui` (Storybook), and `paper-plane` deploy without long-lived static credentials — each role trusts only its own repo on `main` and can only touch its own S3 bucket:
+- `personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`, `paper-plane-deploy`
 
-Each app's dedicated distribution (`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`) serves its own dedicated bucket (`PokedexBucket`/`SandboxBucket`/`StorybookBucket`) root, so each OIDC deploy role only ever needs access to its own bucket. The legacy shared `github-actions-deploy` IAM user and its static-key credential, used before this OIDC migration, have been removed.
+Each app's dedicated distribution (`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`/`PaperPlaneSiteStack`) serves its own dedicated bucket (`PokedexBucket`/`SandboxBucket`/`StorybookBucket`/`PaperPlaneBucket`) root, so each OIDC deploy role only ever needs access to its own bucket. The legacy shared `github-actions-deploy` IAM user and its static-key credential, used before this OIDC migration, have been removed.
+
+## Paper Plane releases
+
+The Paper Plane API scores every submission by re-running the flight simulation from `@akli-dev/paper-plane`, pinned to an exact version in `package.json`. It accepts only submissions made under its own simulation version, and answers anything else with `409 version-mismatch` ("please reload").
+
+When the pin changes, `cdk deploy` rescores the leaderboard. The pinned version rides in the rescore Lambda's environment, so a new pin is a new function version, and a CDK Trigger invokes every new version once the table and the new leaderboard handler are live. The rescore flies every stored entry's design and throw again, rewrites its distance, silhouette and simulation version, and the `by-distance` index reorders the leaderboard from the new distances. Entries already flown under the pinned physics are left alone, so running it again is safe. Any other change to the rescore function's code also runs it, at the cost of one table scan.
+
+While the rescore runs, a submission that does not beat its player's stored entry rescores that entry first if it is still on older physics, so nobody's new best is judged against an old distance.
+
+Limits:
+
+- The rescore is one Lambda invocation, capped at 15 minutes. A leaderboard big enough to near the cap needs the work split up first.
+- If the rescore fails, the deploy fails and CloudFormation puts the old handler back. Entries it already reached keep their new distances, so the leaderboard is mixed until the next deploy, whose rescore puts it right. Fix the failure and deploy again.
+
+Release a physics change in this order:
+
+1. Publish the new core version from [paper-plane](https://github.com/vandelay87/paper-plane) (its Changesets release workflow).
+2. Bump the `@akli-dev/paper-plane` pin here and deploy. Rescoring runs during the deploy.
+3. Deploy the game from paper-plane.
+
+Between steps 2 and 3, players on the old game get "please reload" when they submit. Their personal best stays saved in the browser and is submitted again on the next load.
+
+## Paper Plane moderation
+
+There is no admin UI. To moderate the leaderboard, run the moderation script locally with AWS credentials that can write the `paper-plane-entries` table in `eu-west-2`:
+
+```bash
+pnpm paper-plane:moderate delete <playerId>
+pnpm paper-plane:moderate rename <playerId> <new display name>
+```
+
+- `delete` removes the player's entry and prints the name and distance it had. It is not a ban: the player can submit again.
+- `rename` applies the API's display-name rules and refuses any name the API would refuse. Everything after the player ID is the new name, so it needs no quotes.
+
+Both exit 1 when the player has no entry or the name is refused, and 2 on bad usage. Entries are keyed by player ID; find one in the table by its display name.
+
+The top list is cached at the edge for 30 s, so a deleted or renamed entry can still show there for up to 30 s after the script succeeds.
 
 ## Tags
 

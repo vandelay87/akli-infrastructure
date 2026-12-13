@@ -10,7 +10,7 @@ import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import * as s3 from 'aws-cdk-lib/aws-s3'
 import * as s3n from 'aws-cdk-lib/aws-s3-notifications'
 import type { Construct } from 'constructs'
-import { applyStackTags } from './utils'
+import { applyStackTags, DEFAULT_API_THROTTLE, throttleDefaultStage } from './utils'
 
 interface RecipeStackProps extends StackProps {
   userPoolId: string
@@ -93,6 +93,8 @@ export class RecipeStack extends Stack {
         allowHeaders: ['Content-Type', 'Authorization'],
       },
     })
+
+    throttleDefaultStage(this.httpApi, DEFAULT_API_THROTTLE)
 
     // Lambda functions
     const recipeHandler = new NodejsFunction(this, 'RecipeHandler', {

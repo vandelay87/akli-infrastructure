@@ -11,6 +11,7 @@ const IMAGES_DOMAIN_NAME = `images.${DOMAIN_NAME}`
 const POKEDEX_DOMAIN_NAME = `pokedex.${DOMAIN_NAME}`
 const SANDBOX_DOMAIN_NAME = `sandbox.${DOMAIN_NAME}`
 const STORYBOOK_DOMAIN_NAME = `storybook.${DOMAIN_NAME}`
+const PAPER_PLANE_DOMAIN_NAME = `plane.${DOMAIN_NAME}`
 
 /**
  * Separate stack for ACM certificates and Route 53 hosted zone.
@@ -25,6 +26,7 @@ export class CertificateStack extends Stack {
   public readonly pokedexCertificate: certificatemanager.Certificate
   public readonly sandboxCertificate: certificatemanager.Certificate
   public readonly storybookCertificate: certificatemanager.Certificate
+  public readonly paperPlaneCertificate: certificatemanager.Certificate
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props)
@@ -52,6 +54,8 @@ export class CertificateStack extends Stack {
     this.sandboxCertificate = this.dnsValidatedCertificate('SandboxCert', SANDBOX_DOMAIN_NAME)
 
     this.storybookCertificate = this.dnsValidatedCertificate('StorybookCert', STORYBOOK_DOMAIN_NAME)
+
+    this.paperPlaneCertificate = this.dnsValidatedCertificate('PaperPlaneCert', PAPER_PLANE_DOMAIN_NAME)
   }
 
   private dnsValidatedCertificate(id: string, domainName: string) {

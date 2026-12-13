@@ -181,7 +181,7 @@ All Lambda functions use Node.js 22, following existing conventions:
 
 - The `ApiStack` receives the recipe API endpoint as a prop (`recipeApiUrl: string`).
 - New CloudFront behaviour: `/recipes/*` routed to the recipe API origin.
-- Cache policy for `/recipes/*`: **caching disabled**. A TTL-based cache would leak authenticated responses (e.g. `GET /me/recipes`) across users since CloudFront doesn't vary on `Authorization` by default. At this scale, hitting the Lambda on every request is acceptable and avoids cache-related auth bugs.
+- Cache policy for `/recipes/*`: **caching disabled**. *(Superseded by #301: public reads (`/recipes`, `/recipes/*`) are now cached for 60 s, keyed on `Origin` only. `/recipes/admin*` has its own uncached behaviour matched first, and `/me/*` stays uncached, so no authenticated response is cached.)* A TTL-based cache would leak authenticated responses (e.g. `GET /me/recipes`) across users since CloudFront doesn't vary on `Authorization` by default. At this scale, hitting the Lambda on every request is acceptable and avoids cache-related auth bugs.
 - Origin request policy: forward `Authorization` header (reuse the auth origin request policy from PRD 1).
 - The recipe images S3 bucket must be added as an **additional origin** on the **site CloudFront distribution** (`AkliInfrastructureStack`), not the API distribution. A new behaviour `images/recipes/*` on the site distribution routes to the recipe images bucket with OAC. This is separate from the existing `images/*` behaviour which points to the site S3 bucket.
 - Image cache policy: 30-day default TTL, 365-day max TTL (consistent with existing `images/*` behaviour).
