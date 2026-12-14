@@ -2,9 +2,9 @@
 
 AWS CDK infrastructure for akli.dev. Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth, Recipe and Paper Plane APIs, images.akli.dev, Route 53 and ACM.
 
-## PRDs
+## Specs
 
-Before implementing any new feature, check `docs/prds/` for a relevant PRD. If one exists, read it fully and follow the spec. Do not add features beyond what the PRD describes.
+Before implementing any new feature, check `docs/specs/` for a relevant spec and `docs/adr/` for decisions that touch the area. If a spec exists, read it fully and follow it. Do not add features beyond what the spec describes.
 
 ## Stack
 
