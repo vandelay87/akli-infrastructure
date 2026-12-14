@@ -18,7 +18,7 @@ Its state lives in the bucket it creates, under `bootstrap/terraform.tfstate`. T
 - Admin credentials for the account in your shell (`aws login`).
 - The CDK `AkliInfrastructureStack` deployed, since it owns the OIDC provider and the origin secret.
 
-Run everything below from `infra/bootstrap`.
+Run everything below from `terraform/bootstrap`.
 
 ## First apply: local state, then migrate into the bucket
 

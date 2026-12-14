@@ -64,7 +64,7 @@ The Lambdas move to Node 24 on arm64 and are built by a plain esbuild script. CI
 ### Repo layout
 
 ```
-infra/
+terraform/
   bootstrap/            # own root; state bucket + Terraform CI roles; applied by the owner
   live/                 # the only other root; one state for all of akli.dev
     versions.tf, providers.tf, backend.tf, locals.tf
@@ -91,7 +91,7 @@ assets/errors/404.html  # images.akli.dev error page
 - An S3 backend with native lockfiles (`use_lockfile = true`) and no DynamoDB lock table. The state bucket has versioning, SSE, a full public-access block and TLS-only access.
 - `bootstrap` creates the state bucket, so it starts on local state and then migrates itself into that same bucket under its own key.
 - Terraform is pinned in `.terraform-version` and `required_version`. The AWS provider is pinned `~> 6.x`. `.terraform.lock.hcl` is committed with hashes for `darwin_arm64` and `linux_amd64`.
-- Dependabot gains a `terraform` ecosystem entry for `infra/live`, `infra/bootstrap` and `infra/modules/*`, alongside npm and Actions.
+- Dependabot gains a `terraform` ecosystem entry for `terraform/live`, `terraform/bootstrap` and `terraform/modules/*`, alongside npm and Actions.
 - Tags: provider `default_tags` set `Owner=Akli`, `CostCenter=Website`, `Environment=production` and `ManagedBy=Terraform`. Each service file sets `Project` (`akli-website`, `pokedex`, `auth`, `recipes`, `paper-plane`, `akli-images`, `akli-api`, and `akli-<app>` for App Sites).
 
 ### Adopt or recreate
@@ -163,7 +163,7 @@ These behave exactly as they do today. Only where each one is defined changes.
 - `bootstrap` creates two OIDC roles that trust only `vandelay87/akli-infrastructure`:
   - `akli-infrastructure-plan` (pull requests): `ReadOnlyAccess`, write access only to the state bucket's lockfiles, and `GetSecretValue` on the origin secret.
   - `akli-infrastructure-apply` (`refs/heads/main`): `AdministratorAccess`, the same reach as the CDK user it replaces.
-- **Pull request job:** `pnpm install`, `pnpm build`, `pnpm test`, `pnpm lint`, then `terraform fmt -check -recursive`, `validate`, `tflint`, `trivy config infra/` and `terraform test`. Then `terraform plan`, posted as a PR comment. The plan step is skipped for Dependabot, which can't assume roles.
+- **Pull request job:** `pnpm install`, `pnpm build`, `pnpm test`, `pnpm lint`, then `terraform fmt -check -recursive`, `validate`, `tflint`, `trivy config terraform/` and `terraform test`. Then `terraform plan`, posted as a PR comment. The plan step is skipped for Dependabot, which can't assume roles.
 - **Push to `main`:** build, then `terraform apply` with the saved plan's inputs and no manual approval. That is the same autonomy as today's `cdk deploy --require-approval never`.
 - `workflow_dispatch` stays available for manual applies.
 
@@ -213,7 +213,7 @@ A test asserts behaviour someone would notice if it broke: a route that's no lon
   - `app-site`: the bucket blocks public access and enforces TLS; the distribution has error-response SPA fallback; the frame option is configurable; the Deploy Role's policy names only its own bucket.
   - `http-api`: the default stage is always throttled with the given rate and burst; routes with `authorizer = jwt` attach the authoriser.
   - `lambda-function`: arm64 and `nodejs24.x`; the log group's name matches the function and has the requested retention.
-- **Root wiring:** `terraform test` on `infra/live`, with mocks, checks the cache rules on api.akli.dev (TTLs, Origin key, `/recipes/admin*` ordered first) and the security headers on the site.
+- **Root wiring:** `terraform test` on `terraform/live`, with mocks, checks the cache rules on api.akli.dev (TTLs, Origin key, `/recipes/admin*` ordered first) and the security headers on the site.
 - **Static checks:** `fmt`, `validate`, `tflint` with the AWS ruleset, and `trivy config`. Any accepted trivy findings are listed with a reason in `.trivyignore`.
 - **Build:** a Jest test on the esbuild script checks that every zip contains a `handler` export and that `sharp`'s `linux-arm64` binary is inside the resizer zip.
 - **Cutover:** checked live by the wizard's smoke tests and by an empty plan at the end, not by unit tests.
@@ -230,7 +230,7 @@ A test asserts behaviour someone would notice if it broke: a route that's no lon
 ## Further Notes
 
 - The GitHub `sub` claims for akli-ui and paper-plane are ID-embedded and were verified against real tokens (#253, #284). Carry them over character for character.
-- Between merging the first Terraform tickets and the cutover, the CDK still deploys from `main`. Terraform code under `infra/` and the move of handlers into `functions/` must leave the CDK app working until ticket 13 runs. Ticket 2 points the CDK entry paths at the new handler locations.
+- Between merging the first Terraform tickets and the cutover, the CDK still deploys from `main`. Terraform code under `terraform/` and the move of handlers into `functions/` must leave the CDK app working until ticket 13 runs. Ticket 2 points the CDK entry paths at the new handler locations.
 
 ## Build tickets
 
