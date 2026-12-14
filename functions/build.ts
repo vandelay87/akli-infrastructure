@@ -14,8 +14,8 @@ type FunctionSource = {
 
 // The functions Terraform deploys, by zip name. Each zip holds the bundle as
 // index.js, so every function's handler setting is `index.handler`. The seed
-// handlers and the SSR placeholder are left out: Terraform drops the seeds,
-// and personal-website ships the SSR code.
+// handlers are left out, since Terraform drops them. The SSR placeholder stays
+// in lambda/ for CDK alone: personal-website ships the SSR code.
 const FUNCTIONS: Record<string, FunctionSource> = {
   'auth-admin-handler': { entry: 'auth/auth-admin-handler.ts' },
   'auth-handler': { entry: 'auth/auth-handler.ts' },
