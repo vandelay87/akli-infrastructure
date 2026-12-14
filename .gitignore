@@ -21,3 +21,11 @@ cdk.out
 *.sw?
 .vite/
 .pnpm-store/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*_override.tf
+crash.log
