@@ -16,7 +16,7 @@ const ddbMock = mockClient(DynamoDBDocumentClient)
 process.env.IMAGE_BUCKET_NAME = 'test-recipe-images-bucket'
 process.env.TABLE_NAME = 'test-recipes-table'
 
-import { handler } from '../../lambda/recipe-image-handler'
+import { handler } from './recipe-image-handler'
 
 // Build a fake JWT with the given payload (header.payload.signature)
 function fakeJwt(payload: Record<string, unknown>): string {

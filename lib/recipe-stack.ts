@@ -101,7 +101,7 @@ export class RecipeStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.seconds(10),
-      entry: path.join(__dirname, '..', 'lambda', 'recipe-handler.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'recipes', 'recipe-handler.ts'),
       handler: 'handler',
       functionName: 'akli-recipe-handler',
       environment: {
@@ -118,7 +118,7 @@ export class RecipeStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.seconds(10),
-      entry: path.join(__dirname, '..', 'lambda', 'recipe-image-handler.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'recipes', 'recipe-image-handler.ts'),
       handler: 'handler',
       functionName: 'akli-recipe-image-handler',
       environment: {
@@ -137,7 +137,7 @@ export class RecipeStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 512,
       timeout: Duration.seconds(30),
-      entry: path.join(__dirname, '..', 'lambda', 'image-resizer.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'recipes', 'image-resizer.ts'),
       handler: 'handler',
       functionName: 'akli-image-resizer',
       environment: {

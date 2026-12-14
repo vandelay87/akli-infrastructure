@@ -58,7 +58,7 @@ export class ApiStack extends Stack {
     const paperPlaneApiDomain = Fn.select(2, Fn.split('/', paperPlaneApiUrl))
 
     // Proves to the handler that a request came through api.akli.dev (see
-    // lambda/paper-plane-origin.ts). A dynamic reference CloudFormation
+    // functions/paper-plane/paper-plane-origin.ts). A dynamic reference CloudFormation
     // resolves at deploy, so the template never holds the secret itself.
     const paperPlaneOrigin = new origins.HttpOrigin(paperPlaneApiDomain, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,

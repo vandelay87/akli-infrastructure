@@ -8,7 +8,7 @@ const ddbMock = mockClient(DynamoDBDocumentClient)
 process.env.TABLE_NAME = 'test-paper-plane-entries'
 
 // Import handler after mock setup
-import { handler } from '../../lambda/paper-plane-rescore'
+import { handler } from './paper-plane-rescore'
 
 type Item = Record<string, unknown>
 

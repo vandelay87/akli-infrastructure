@@ -1,6 +1,6 @@
 module.exports = {
   testEnvironment: 'node',
-  roots: ['<rootDir>/test'],
+  roots: ['<rootDir>/test', '<rootDir>/functions'],
   testMatch: ['**/*.test.ts'],
   // @akli-dev/paper-plane is ESM-only and exports only an `import` condition,
   // which Jest's CommonJS resolver skips: point it at the entry file and

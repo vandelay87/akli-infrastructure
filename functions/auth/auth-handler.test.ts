@@ -10,7 +10,7 @@ import { mockClient } from 'aws-sdk-client-mock'
 const cognitoMock = mockClient(CognitoIdentityProviderClient)
 
 // Import handler after mock setup
-import { handler } from '../../lambda/auth-handler'
+import { handler } from './auth-handler'
 
 function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
   return {

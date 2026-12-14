@@ -5,7 +5,7 @@ import { mockClient } from 'aws-sdk-client-mock'
 const ddbMock = mockClient(DynamoDBClient)
 
 // Import handler after mock setup
-import { handler } from '../../lambda/pokedex-handler'
+import { handler } from './pokedex-handler'
 
 function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
   return {

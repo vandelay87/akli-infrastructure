@@ -12,7 +12,7 @@ import { mockClient } from 'aws-sdk-client-mock'
 const cognitoMock = mockClient(CognitoIdentityProviderClient)
 
 // Import handler after mock setup
-import { handler } from '../../lambda/auth-admin-handler'
+import { handler } from './auth-admin-handler'
 
 // Build a fake JWT with the given payload (header.payload.signature)
 function fakeJwt(payload: Record<string, unknown>): string {

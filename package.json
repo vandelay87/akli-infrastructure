@@ -10,7 +10,8 @@
     "akli-cdk": "bin/akli-cdk.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "ts-node functions/build.ts",
+    "typecheck": "tsc --noEmit",
     "watch": "tsc -w",
     "test": "jest",
     "lint": "eslint .",
@@ -35,6 +36,7 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-jest": "^29.17.0",
+    "fflate": "^0.8.4",
     "globals": "^17.14.0",
     "jest": "^30.5.2",
     "sharp": "^0.35.5",

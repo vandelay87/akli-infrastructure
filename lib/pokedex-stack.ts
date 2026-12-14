@@ -35,7 +35,7 @@ export class PokedexStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.minutes(5),
-      entry: path.join(__dirname, '..', 'lambda', 'seed-pokemon.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'pokedex', 'seed-pokemon.ts'),
       handler: 'onEvent',
       environment: {
         TABLE_NAME: table.tableName,
@@ -68,7 +68,7 @@ export class PokedexStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.seconds(10),
-      entry: path.join(__dirname, '..', 'lambda', 'pokedex-handler.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'pokedex', 'pokedex-handler.ts'),
       handler: 'handler',
       environment: {
         TABLE_NAME: table.tableName,

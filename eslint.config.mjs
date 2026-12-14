@@ -6,7 +6,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['cdk.out/**', 'dist/**', 'coverage/**', 'node_modules/**', 'jest.config.js'] },
+  { ignores: ['cdk.out/**', 'dist/**', 'functions/dist/**', 'coverage/**', 'node_modules/**', 'jest.config.js'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -38,7 +38,7 @@ export default tseslint.config(
   },
 
   {
-    files: ['test/**/*.ts'],
+    files: ['test/**/*.ts', 'functions/**/*.test.ts'],
     plugins: { jest },
     languageOptions: { globals: { ...globals.jest } },
     rules: {

@@ -79,7 +79,7 @@ export class AuthStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.seconds(30),
-      entry: path.join(__dirname, '..', 'lambda', 'seed-admin.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'auth', 'seed-admin.ts'),
       handler: 'onEvent',
       environment: {
         USER_POOL_ID: userPool.userPoolId,
@@ -121,7 +121,7 @@ export class AuthStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.seconds(10),
-      entry: path.join(__dirname, '..', 'lambda', 'auth-handler.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'auth', 'auth-handler.ts'),
       handler: 'handler',
       functionName: 'akli-auth-handler',
       environment: {
@@ -139,7 +139,7 @@ export class AuthStack extends Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       memorySize: 256,
       timeout: Duration.seconds(10),
-      entry: path.join(__dirname, '..', 'lambda', 'auth-admin-handler.ts'),
+      entry: path.join(__dirname, '..', 'functions', 'auth', 'auth-admin-handler.ts'),
       handler: 'handler',
       functionName: 'akli-auth-admin-handler',
       environment: {

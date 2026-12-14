@@ -24,7 +24,7 @@ process.env.ORIGIN_SECRET_ARN = 'arn:aws:secretsmanager:eu-west-2:123456789012:s
 const ORIGIN_SECRET = 'cloudfront-origin-secret'
 
 // Import handler after mock setup
-import { handler } from '../../lambda/paper-plane-handler'
+import { handler } from './paper-plane-handler'
 
 const PLAYER_ID = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b'
 const SERVER_VERSION = 2

@@ -31,6 +31,7 @@ Cross-region references are enabled so the main stack can consume the certificat
 ## Conventions
 
 - Stacks live in `lib/` with descriptive names (`*-stack.ts`)
+- Lambda handlers live in `functions/<service>/` with their Jest tests beside them. `pnpm build` (`functions/build.ts`) bundles each deployed function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64); the CDK stacks still bundle from the same sources until the Terraform cutover
 - CDK app entry point is `bin/akli-infrastructure.ts`
 - Owner-run admin scripts live in `scripts/`, run with ts-node through a `pnpm` script, and are tested in `test/scripts/`
 - All resources are tagged (Owner, CostCenter, Project, Environment, ManagedBy)

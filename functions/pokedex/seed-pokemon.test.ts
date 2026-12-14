@@ -9,7 +9,7 @@ const ddbMock = mockClient(DynamoDBClient)
 process.env.TABLE_NAME = 'pokedex-pokemon'
 process.env.POKEMON_DATA_PATH = path.join(__dirname, '..', '..', 'data', 'pokemon.json')
 
-import { onEvent } from '../../lambda/seed-pokemon'
+import { onEvent } from './seed-pokemon'
 
 function makeEvent(
   requestType: 'Create' | 'Update' | 'Delete',
