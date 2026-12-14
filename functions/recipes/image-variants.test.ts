@@ -1,4 +1,4 @@
-import { PROCESSED_PREFIX, UPLOAD_PREFIX, toProcessedKey } from '../../lambda/image-variants'
+import { PROCESSED_PREFIX, UPLOAD_PREFIX, toProcessedKey } from './image-variants'
 
 describe('image-variants', () => {
   describe('PROCESSED_PREFIX constant', () => {

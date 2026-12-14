@@ -17,7 +17,7 @@ jest.mock('sharp', () => jest.fn(() => mockSharp))
 process.env.IMAGE_BUCKET_NAME = 'test-image-bucket'
 process.env.TABLE_NAME = 'test-recipes-table'
 
-import * as imageResizer from '../../lambda/image-resizer'
+import * as imageResizer from './image-resizer'
 
 const { handler } = imageResizer
 

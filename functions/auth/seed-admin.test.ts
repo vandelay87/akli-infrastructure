@@ -16,7 +16,7 @@ const secretsMock = mockClient(SecretsManagerClient)
 process.env.USER_POOL_ID = 'eu-west-2_TestPool'
 process.env.ADMIN_SECRET_NAME = 'test/admin-credentials'
 
-import { onEvent } from '../../lambda/seed-admin'
+import { onEvent } from './seed-admin'
 
 const ADMIN_SECRET = JSON.stringify({
   email: 'admin@example.com',

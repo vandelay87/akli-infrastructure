@@ -68,7 +68,8 @@ CDK_DEFAULT_REGION=eu-west-2
 
 | Command | Description |
 |---------|-------------|
-| `pnpm build` | Compile TypeScript |
+| `pnpm typecheck` | Type-check the TypeScript |
+| `pnpm build` | Bundle each Lambda into a deterministic zip in `functions/dist/` |
 | `pnpm watch` | Watch mode compilation |
 | `pnpm test` | Run Jest tests |
 | `pnpm lint` | Run ESLint across the project |

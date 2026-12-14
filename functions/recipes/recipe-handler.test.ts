@@ -13,7 +13,7 @@ process.env.TABLE_NAME = 'test-recipes-table'
 process.env.IMAGE_BUCKET_NAME = 'test-recipe-images-bucket'
 
 // Import handler after mock setup
-import { handler, isValidSlug, RESERVED_SLUGS } from '../../lambda/recipe-handler'
+import { handler, isValidSlug, RESERVED_SLUGS } from './recipe-handler'
 
 // Build a fake JWT with the given payload (header.payload.signature)
 function fakeJwt(payload: Record<string, unknown>): string {

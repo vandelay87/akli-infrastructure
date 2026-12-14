@@ -1,6 +1,6 @@
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DeleteCommand, DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb'
-import { checkDisplayName } from '../lambda/paper-plane-names'
+import { checkDisplayName } from '../functions/paper-plane/paper-plane-names'
 
 /**
  * Paper Plane moderation, run locally by the site owner with their own AWS

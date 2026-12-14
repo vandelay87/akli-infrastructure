@@ -6,8 +6,8 @@
   "include": [
     "bin/**/*.ts",
     "lib/**/*.ts",
-    "lambda/**/*.ts",
+    "functions/**/*.ts",
     "test/**/*.ts"
   ],
-  "exclude": ["node_modules", "cdk.out", "dist"]
+  "exclude": ["node_modules", "cdk.out", "dist", "functions/dist"]
 }
