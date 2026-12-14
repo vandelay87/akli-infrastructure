@@ -2,13 +2,13 @@
 # `sub` claim. The repo uses GitHub's default claim format; check it with
 # `gh api repos/vandelay87/akli-infrastructure/actions/oidc/customization/sub`.
 locals {
-  github_trust = {
-    plan  = "repo:${local.repo}:pull_request"
-    apply = "repo:${local.repo}:ref:refs/heads/main"
+  github_sub_by_role = {
+    plan  = "repo:${local.github_repo}:pull_request"
+    apply = "repo:${local.github_repo}:ref:refs/heads/main"
   }
 
   github_assume_role_policy = {
-    for role, sub in local.github_trust : role => jsonencode({
+    for role, sub in local.github_sub_by_role : role => jsonencode({
       Version = "2012-10-17"
       Statement = [{
         Effect    = "Allow"
@@ -42,7 +42,8 @@ resource "aws_iam_role_policy_attachment" "plan_read_only" {
   policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
 }
 
-# Plan takes the state lock, so it writes lockfiles, and nothing else. The
+# Plan takes the state lock, so it writes lockfiles, and nothing else. Only
+# `live`'s lockfiles, so pull-request code can't touch bootstrap's lock. The
 # origin secret is read because `live` resolves its value during plan.
 resource "aws_iam_role_policy" "plan" {
   name = "terraform-plan"
@@ -51,10 +52,10 @@ resource "aws_iam_role_policy" "plan" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "StateLockfiles"
+        Sid      = "LiveStateLockfiles"
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:DeleteObject"]
-        Resource = "${local.state_bucket_arn}/*.tflock"
+        Resource = "${local.state_bucket_arn}/live/*.tflock"
       },
       {
         Sid      = "PaperPlaneOriginSecret"

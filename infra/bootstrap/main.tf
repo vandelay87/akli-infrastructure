@@ -6,8 +6,8 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  account_id = data.aws_caller_identity.current.account_id
-  repo       = "vandelay87/akli-infrastructure"
+  account_id  = data.aws_caller_identity.current.account_id
+  github_repo = "vandelay87/akli-infrastructure"
 
   state_bucket     = "akli-terraform-state-${local.account_id}"
   state_bucket_arn = "arn:aws:s3:::${local.state_bucket}"
