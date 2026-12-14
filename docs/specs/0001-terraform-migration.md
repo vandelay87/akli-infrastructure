@@ -98,17 +98,17 @@ assets/errors/404.html  # images.akli.dev error page
 
 Adopted resources are brought in with `import` blocks and keep their identity. Everything else is created new.
 
-| Adopted (imported)                                                                   | Why                                          |
-| ------------------------------------------------------------------------------------ | -------------------------------------------- |
-| Route 53 hosted zone `akli.dev` and its records                                      | New zone = new nameservers                   |
-| ACM certificates (site, api, images, pokedex, sandbox, storybook, plane)             | Bound to live distributions                  |
-| DynamoDB `pokedex-pokemon`, `recipes`, `paper-plane-entries`, `paper-plane-rate-limits` | Data                                       |
+| Adopted (imported)                                                                                   | Why                                                        |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Route 53 hosted zone `akli.dev` and its records                                                      | New zone = new nameservers                                 |
+| ACM certificates (site, api, images, pokedex, sandbox, storybook, plane)                             | Bound to live distributions                                |
+| DynamoDB `pokedex-pokemon`, `recipes`, `paper-plane-entries`, `paper-plane-rate-limits`              | Data                                                       |
 | Cognito user pool `akli-auth-user-pool`, client `akli-auth-client`, groups `admin` and `contributor` | Users, passwords, client ID in frontends, group membership |
-| S3 `akli-recipe-images-<account>-eu-west-2`                                          | Data, and image URLs point into it          |
-| Secret holding the Paper Plane origin secret                                         | Shared value between CloudFront and handler |
-| CloudFront distributions: site, api, images, and the four App Sites (7)             | IDs are GitHub variables in app repos; no alias moves |
-| SSR function (configuration only)                                                    | Name is a personal-website variable         |
-| GitHub OIDC provider and the 5 Deploy Roles                                          | Role ARNs are app-repo variables            |
+| S3 `akli-recipe-images-<account>-eu-west-2`                                                          | Data, and image URLs point into it                         |
+| Secret holding the Paper Plane origin secret                                                         | Shared value between CloudFront and handler                |
+| CloudFront distributions: site, api, images, and the four App Sites (7)                              | IDs are GitHub variables in app repos; no alias moves      |
+| SSR function (configuration only)                                                                    | Name is a personal-website variable                        |
+| GitHub OIDC provider and the 5 Deploy Roles                                                          | Role ARNs are app-repo variables                           |
 
 Recreated under clean names:
 
@@ -184,6 +184,7 @@ The owner runs the cutover once, using `scripts/cutover.sh`, a wizard generated 
    - moves the SSR function to its new role and runtime
 
    The wizard then smoke-tests every hostname and API route.
+
 4. **Repoint the apps:** `gh variable set AWS_S3_BUCKET_NAME` in the 5 app repos, then trigger one deploy of each and confirm it.
 5. **Delete CDK:** delete the stacks in dependency order. CloudFormation removes the old functions, APIs, policies, helper Lambdas, SSM parameters, the CDK user and its secrets, and keeps everything that was retained. Then delete the `CDKToolkit` stack after emptying its bucket, the old buckets, the orphaned log groups and the CDK GitHub secrets.
 6. **Prove it:** `terraform plan` shows no changes, and nothing in the account still carries an `aws:cloudformation:stack-name` tag from a CDK stack, except adopted resources that keep the tag only as a historical label.
@@ -233,21 +234,21 @@ A test asserts behaviour someone would notice if it broke: a route that's no lon
 
 ## Build tickets
 
-Tickets are not filed yet. Fill in each link when the issue is created.
+Planning issue: [#306](https://github.com/vandelay87/akli-infrastructure/issues/306).
 
-| #   | Ticket                                                                                                  | Repo                | Blocked by     |
-| --- | ------------------------------------------------------------------------------------------------------- | ------------------- | -------------- |
-| 1   | Bootstrap root: state bucket and Terraform plan/apply OIDC roles                                        | akli-infrastructure | Nothing        |
-| 2   | Move handlers to `functions/` with an esbuild arm64 zip build (sharp without Docker)                    | akli-infrastructure | Nothing        |
-| 3   | Terraform CI: checks on every PR, plan comment via the plan role, Dependabot for Terraform               | akli-infrastructure | 1              |
-| 4   | `live` root skeleton and the `lambda-function`, `http-api` and `app-site` modules with tests             | akli-infrastructure | 1              |
-| 5   | DNS, certificates, GitHub OIDC provider and Deploy Roles (adopted)                                       | akli-infrastructure | 4              |
-| 6   | Main site: new site bucket, SSR function on Node 24 arm64, site distribution (adopted)                  | akli-infrastructure | 2, 5           |
-| 7   | App Sites for pokedex, sandbox, storybook and plane                                                     | akli-infrastructure | 5              |
-| 8   | Pokedex and Auth services                                                                               | akli-infrastructure | 2, 4           |
-| 9   | Recipes service and images.akli.dev                                                                     | akli-infrastructure | 6, 8           |
-| 10  | Paper Plane service with rescore on apply                                                               | akli-infrastructure | 2, 4           |
-| 11  | api.akli.dev distribution and cache rules (adopted)                                                     | akli-infrastructure | 8, 9, 10       |
-| 12  | Last CDK deploy: retain every adopted resource and old bucket; remove the CDK deploy job                | akli-infrastructure | 3, 11          |
-| 13  | Cutover wizard, and the owner runs it                                                                   | akli-infrastructure | 7, 12          |
-| 14  | Remove CDK from the repo, apply on `main` in CI, README and CLAUDE.md rewrite, drop import blocks      | akli-infrastructure | 13             |
+| #   | Ticket                                                                                                                                                            | Repo                | Blocked by |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------- |
+| 1   | [Bootstrap root: state bucket and Terraform plan/apply OIDC roles](https://github.com/vandelay87/akli-infrastructure/issues/307)                                  | akli-infrastructure | Nothing    |
+| 2   | [Move handlers to `functions/` with an esbuild arm64 zip build (sharp without Docker)](https://github.com/vandelay87/akli-infrastructure/issues/308)              | akli-infrastructure | Nothing    |
+| 3   | [Terraform CI: checks on every PR, plan comment via the plan role, Dependabot for Terraform](https://github.com/vandelay87/akli-infrastructure/issues/309)        | akli-infrastructure | 1          |
+| 4   | [`live` root skeleton and the `lambda-function`, `http-api` and `app-site` modules with tests](https://github.com/vandelay87/akli-infrastructure/issues/310)      | akli-infrastructure | 1          |
+| 5   | [DNS, certificates, GitHub OIDC provider and Deploy Roles (adopted)](https://github.com/vandelay87/akli-infrastructure/issues/311)                                | akli-infrastructure | 4          |
+| 6   | [Main site: new site bucket, SSR function on Node 24 arm64, site distribution (adopted)](https://github.com/vandelay87/akli-infrastructure/issues/312)            | akli-infrastructure | 2, 5       |
+| 7   | [App Sites for pokedex, sandbox, storybook and plane](https://github.com/vandelay87/akli-infrastructure/issues/313)                                               | akli-infrastructure | 5          |
+| 8   | [Pokedex and Auth services](https://github.com/vandelay87/akli-infrastructure/issues/314)                                                                         | akli-infrastructure | 2, 4       |
+| 9   | [Recipes service and images.akli.dev](https://github.com/vandelay87/akli-infrastructure/issues/315)                                                               | akli-infrastructure | 6, 8       |
+| 10  | [Paper Plane service with rescore on apply](https://github.com/vandelay87/akli-infrastructure/issues/316)                                                         | akli-infrastructure | 2, 4       |
+| 11  | [api.akli.dev distribution and cache rules (adopted)](https://github.com/vandelay87/akli-infrastructure/issues/317)                                               | akli-infrastructure | 8, 9, 10   |
+| 12  | [Last CDK deploy: retain every adopted resource and old bucket; remove the CDK deploy job](https://github.com/vandelay87/akli-infrastructure/issues/318)          | akli-infrastructure | 3, 11      |
+| 13  | [Cutover wizard, and the owner runs it](https://github.com/vandelay87/akli-infrastructure/issues/319)                                                             | akli-infrastructure | 7, 12      |
+| 14  | [Remove CDK from the repo, apply on `main` in CI, README and CLAUDE.md rewrite, drop import blocks](https://github.com/vandelay87/akli-infrastructure/issues/320) | akli-infrastructure | 13         |
