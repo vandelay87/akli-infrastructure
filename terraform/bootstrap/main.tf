@@ -1,6 +1,6 @@
 data "aws_caller_identity" "current" {}
 
-# Created by the CDK stack today; `live` adopts it in a later ticket.
+# Created by the CDK stack today; `prod` adopts it in a later ticket.
 data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
 }
