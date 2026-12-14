@@ -23,7 +23,7 @@ Twelve CDK stacks deployed across regions:
 
 `PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`/`PaperPlaneSiteStack` are all instances of the same reusable `AppSiteStack` class (`lib/app-site-stack.ts`), parameterised per app — the intended pattern for any future per-app subdomain.
 
-**Migration complete:** Pokedex and Sand-box have fully cut over from path-based routing (`akli.dev/apps/pokedex`, `akli.dev/apps/sand-box`) to the dedicated subdomains above. The old `apps/pokedex*`/`apps/sand-box*` behaviours and the `subdirectoryIndexHandler` CloudFront Function have been removed from `AkliInfrastructureStack` (see `docs/prds/subdomain-per-app-migration.md`). Stale `apps/pokedex/`/`apps/sand-box/`-prefixed content still needs deleting from `PokedexBucket`/`SandboxBucket` (tracked separately).
+**Migration complete:** Pokedex and Sand-box have fully cut over from path-based routing (`akli.dev/apps/pokedex`, `akli.dev/apps/sand-box`) to the dedicated subdomains above. The old `apps/pokedex*`/`apps/sand-box*` behaviours and the `subdirectoryIndexHandler` CloudFront Function have been removed from `AkliInfrastructureStack` (see `docs/adr/0003-each-app-gets-its-own-subdomain-bucket-and-deploy-role.md`). Stale `apps/pokedex/`/`apps/sand-box/`-prefixed content still needs deleting from `PokedexBucket`/`SandboxBucket` (tracked separately).
 
 ```
 Route 53 (akli.dev, www.akli.dev)
