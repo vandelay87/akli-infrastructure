@@ -20,7 +20,7 @@ The owner wants the estate on Terraform, laid out the way Terraform does it best
 
 ## Solution
 
-A single Terraform `live` root manages all of akli.dev from one state. A small `bootstrap` root manages the state bucket and CI's own roles. Two kinds of resources get two treatments:
+A single Terraform `prod` root manages all of akli.dev from one state. A small `bootstrap` root manages the state bucket and CI's own roles. Two kinds of resources get two treatments:
 
 - **Adopted:** anything that holds data or is referenced from outside this repo is imported into Terraform and keeps running untouched.
 - **Recreated:** everything internal is created fresh under clean names.
@@ -66,7 +66,7 @@ The Lambdas move to Node 24 on arm64 and are built by a plain esbuild script. CI
 ```
 terraform/
   bootstrap/            # own root; state bucket + Terraform CI roles; applied by the owner
-  live/                 # the only other root; one state for all of akli.dev
+  prod/                 # the only other root; one state for all of akli.dev
     versions.tf, providers.tf, backend.tf, locals.tf
     dns.tf, certificates.tf, github_oidc.tf, site.tf, app_sites.tf,
     images.tf, api.tf, pokedex.tf, auth.tf, recipes.tf, paper_plane.tf
@@ -82,8 +82,8 @@ test/                   # Jest handler and script tests
 assets/errors/404.html  # images.akli.dev error page
 ```
 
-- One `live` root and one state, with no `terraform_remote_state` (see ADR 0001). Production is the only environment. If staging is ever wanted, it becomes a second root that calls the same modules, under its own spec.
-- Modules exist only where something repeats: four App Sites, four HTTP APIs and many functions. Everything else is plain resources in the `live` root's per-service files.
+- One `prod` root and one state, with no `terraform_remote_state` (see ADR 0001). Production is the only environment. If staging is ever wanted, it becomes a second root that calls the same modules, under its own spec.
+- Modules exist only where something repeats: four App Sites, four HTTP APIs and many functions. Everything else is plain resources in the `prod` root's per-service files.
 - Providers: `aws` defaults to `eu-west-2`, and an `aws.us_east_1` alias carries the CloudFront certificates. That replaces CDK's cross-region references.
 
 ### State and tooling
@@ -91,7 +91,7 @@ assets/errors/404.html  # images.akli.dev error page
 - An S3 backend with native lockfiles (`use_lockfile = true`) and no DynamoDB lock table. The state bucket has versioning, SSE, a full public-access block and TLS-only access.
 - `bootstrap` creates the state bucket, so it starts on local state and then migrates itself into that same bucket under its own key.
 - Terraform is pinned in `.terraform-version` and `required_version`. The AWS provider is pinned `~> 6.x`. `.terraform.lock.hcl` is committed with hashes for `darwin_arm64` and `linux_amd64`.
-- Dependabot gains a `terraform` ecosystem entry for `terraform/live`, `terraform/bootstrap` and `terraform/modules/*`, alongside npm and Actions.
+- Dependabot gains a `terraform` ecosystem entry for `terraform/prod`, `terraform/bootstrap` and `terraform/modules/*`, alongside npm and Actions.
 - Tags: provider `default_tags` set `Owner=Akli`, `CostCenter=Website`, `Environment=production` and `ManagedBy=Terraform`. Each service file sets `Project` (`akli-website`, `pokedex`, `auth`, `recipes`, `paper-plane`, `akli-images`, `akli-api`, and `akli-<app>` for App Sites).
 
 ### Adopt or recreate
@@ -213,7 +213,7 @@ A test asserts behaviour someone would notice if it broke: a route that's no lon
   - `app-site`: the bucket blocks public access and enforces TLS; the distribution has error-response SPA fallback; the frame option is configurable; the Deploy Role's policy names only its own bucket.
   - `http-api`: the default stage is always throttled with the given rate and burst; routes with `authorizer = jwt` attach the authoriser.
   - `lambda-function`: arm64 and `nodejs24.x`; the log group's name matches the function and has the requested retention.
-- **Root wiring:** `terraform test` on `terraform/live`, with mocks, checks the cache rules on api.akli.dev (TTLs, Origin key, `/recipes/admin*` ordered first) and the security headers on the site.
+- **Root wiring:** `terraform test` on `terraform/prod`, with mocks, checks the cache rules on api.akli.dev (TTLs, Origin key, `/recipes/admin*` ordered first) and the security headers on the site.
 - **Static checks:** `fmt`, `validate`, `tflint` with the AWS ruleset, and `trivy config`. Any accepted trivy findings are listed with a reason in `.trivyignore`.
 - **Build:** a Jest test on the esbuild script checks that every zip contains a `handler` export and that `sharp`'s `linux-arm64` binary is inside the resizer zip.
 - **Cutover:** checked live by the wizard's smoke tests and by an empty plan at the end, not by unit tests.
@@ -241,7 +241,7 @@ Planning issue: [#306](https://github.com/vandelay87/akli-infrastructure/issues/
 | 1   | [Bootstrap root: state bucket and Terraform plan/apply OIDC roles](https://github.com/vandelay87/akli-infrastructure/issues/307)                                  | akli-infrastructure | Nothing    |
 | 2   | [Move handlers to `functions/` with an esbuild arm64 zip build (sharp without Docker)](https://github.com/vandelay87/akli-infrastructure/issues/308)              | akli-infrastructure | Nothing    |
 | 3   | [Terraform CI: checks on every PR, plan comment via the plan role, Dependabot for Terraform](https://github.com/vandelay87/akli-infrastructure/issues/309)        | akli-infrastructure | 1          |
-| 4   | [`live` root skeleton and the `lambda-function`, `http-api` and `app-site` modules with tests](https://github.com/vandelay87/akli-infrastructure/issues/310)      | akli-infrastructure | 1          |
+| 4   | [`prod` root skeleton and the `lambda-function`, `http-api` and `app-site` modules with tests](https://github.com/vandelay87/akli-infrastructure/issues/310)      | akli-infrastructure | 1          |
 | 5   | [DNS, certificates, GitHub OIDC provider and Deploy Roles (adopted)](https://github.com/vandelay87/akli-infrastructure/issues/311)                                | akli-infrastructure | 4          |
 | 6   | [Main site: new site bucket, SSR function on Node 24 arm64, site distribution (adopted)](https://github.com/vandelay87/akli-infrastructure/issues/312)            | akli-infrastructure | 2, 5       |
 | 7   | [App Sites for pokedex, sandbox, storybook and plane](https://github.com/vandelay87/akli-infrastructure/issues/313)                                               | akli-infrastructure | 5          |

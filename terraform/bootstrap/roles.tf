@@ -43,8 +43,8 @@ resource "aws_iam_role_policy_attachment" "plan_read_only" {
 }
 
 # Plan takes the state lock, so it writes lockfiles, and nothing else. Only
-# `live`'s lockfiles, so pull-request code can't touch bootstrap's lock. The
-# origin secret is read because `live` resolves its value during plan.
+# `prod`'s lockfiles, so pull-request code can't touch bootstrap's lock. The
+# origin secret is read because `prod` resolves its value during plan.
 resource "aws_iam_role_policy" "plan" {
   name = "terraform-plan"
   role = aws_iam_role.plan.id
@@ -55,7 +55,7 @@ resource "aws_iam_role_policy" "plan" {
         Sid      = "LiveStateLockfiles"
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:DeleteObject"]
-        Resource = "${local.state_bucket_arn}/live/*.tflock"
+        Resource = "${local.state_bucket_arn}/prod/*.tflock"
       },
       {
         Sid      = "PaperPlaneOriginSecret"

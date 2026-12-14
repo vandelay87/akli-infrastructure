@@ -1,12 +1,12 @@
 # bootstrap
 
-The Terraform root that `live` and CI stand on. It creates:
+The Terraform root that `prod` and CI stand on. It creates:
 
 - **`akli-terraform-state-<account>`**: the state bucket for both roots. It is versioned, encrypted (SSE-S3), blocks all public access, and denies requests that don't use TLS. Locking uses native S3 lockfiles (`use_lockfile`), so there is no DynamoDB table.
-- **`akli-infrastructure-plan`**: assumed by this repo's pull-request workflows through GitHub OIDC (`sub` = `repo:vandelay87/akli-infrastructure:pull_request`). It has `ReadOnlyAccess`, can read the `paper-plane/origin-verify` secret, and in the state bucket can write only `live`'s lockfiles (`live/*.tflock`). That means `live` must keep its state under the `live/` prefix.
+- **`akli-infrastructure-plan`**: assumed by this repo's pull-request workflows through GitHub OIDC (`sub` = `repo:vandelay87/akli-infrastructure:pull_request`). It has `ReadOnlyAccess`, can read the `paper-plane/origin-verify` secret, and in the state bucket can write only `prod`'s lockfiles (`prod/*.tflock`). That means `prod` must keep its state under the `prod/` prefix.
 - **`akli-infrastructure-apply`**: assumed on pushes to `main` (`sub` = `repo:vandelay87/akli-infrastructure:ref:refs/heads/main`). It has `AdministratorAccess`.
 
-Both roles use the existing GitHub OIDC provider, which they look up rather than create. `live` adopts that provider.
+Both roles use the existing GitHub OIDC provider, which they look up rather than create. `prod` adopts that provider.
 
 The owner applies this root from a laptop. CI never applies it, because the roles it creates are the ones CI assumes.
 
