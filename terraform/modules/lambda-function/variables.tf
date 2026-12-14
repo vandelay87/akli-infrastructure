@@ -49,3 +49,9 @@ variable "log_retention_days" {
   type        = number
   default     = 30
 }
+
+variable "tags" {
+  description = "Tags on every resource, on top of the provider's default_tags (e.g. `{ Project = \"auth\" }`)."
+  type        = map(string)
+  default     = {}
+}

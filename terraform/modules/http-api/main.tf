@@ -10,6 +10,8 @@ resource "aws_apigatewayv2_api" "this" {
       allow_headers = cors_configuration.value.allow_headers
     }
   }
+
+  tags = var.tags
 }
 
 resource "aws_apigatewayv2_stage" "default" {
@@ -21,6 +23,8 @@ resource "aws_apigatewayv2_stage" "default" {
     throttling_rate_limit  = var.throttle_rate_limit
     throttling_burst_limit = var.throttle_burst_limit
   }
+
+  tags = var.tags
 }
 
 resource "aws_apigatewayv2_authorizer" "jwt" {

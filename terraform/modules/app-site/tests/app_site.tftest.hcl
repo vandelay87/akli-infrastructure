@@ -12,6 +12,7 @@ variables {
   zone_id                  = "Z0000000000000"
   certificate_arn          = "arn:aws:acm:us-east-1:123456789012:certificate/example"
   deploy_role_name         = "pokedex-deploy"
+  deploy_role_description  = "GitHub Actions OIDC deploy role for pokedex"
   github_sub               = "repo:vandelay87/pokedex:ref:refs/heads/main"
   github_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
 }
@@ -88,5 +89,22 @@ run "deploy_role_trusts_only_its_repo_and_reaches_only_its_own_bucket" {
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if startswith(join(",", flatten([s.Action])), "s3:")
     ])) == toset(["arn:aws:s3:::akli-pokedex-123456789012", "arn:aws:s3:::akli-pokedex-123456789012/*"])
     error_message = "The Deploy Role's S3 access must name only its own bucket."
+  }
+}
+
+run "tags_reach_the_bucket_distribution_and_deploy_role" {
+  command = plan
+
+  variables {
+    tags = { Project = "akli-pokedex" }
+  }
+
+  assert {
+    condition = alltrue([
+      aws_s3_bucket.this.tags.Project == "akli-pokedex",
+      aws_cloudfront_distribution.this.tags.Project == "akli-pokedex",
+      aws_iam_role.deploy.tags.Project == "akli-pokedex",
+    ])
+    error_message = "The caller's Project tag must reach the App Site's resources."
   }
 }

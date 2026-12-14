@@ -11,6 +11,8 @@ data "aws_cloudfront_cache_policy" "caching_optimized" {
 
 resource "aws_s3_bucket" "this" {
   bucket = var.bucket_name
+
+  tags = var.tags
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {
@@ -151,6 +153,8 @@ resource "aws_cloudfront_distribution" "this" {
       restriction_type = "none"
     }
   }
+
+  tags = var.tags
 }
 
 resource "aws_route53_record" "this" {
@@ -171,7 +175,7 @@ resource "aws_route53_record" "this" {
 
 resource "aws_iam_role" "deploy" {
   name        = var.deploy_role_name
-  description = "GitHub Actions OIDC Deploy Role for ${var.name}"
+  description = var.deploy_role_description
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -186,6 +190,8 @@ resource "aws_iam_role" "deploy" {
       }
     }]
   })
+
+  tags = var.tags
 }
 
 resource "aws_iam_role_policy" "deploy" {

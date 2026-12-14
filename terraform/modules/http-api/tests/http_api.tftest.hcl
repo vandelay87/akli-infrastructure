@@ -1,4 +1,9 @@
-mock_provider "aws" {}
+mock_provider "aws" {
+  mock_resource "aws_apigatewayv2_authorizer" {
+    override_during = plan
+    defaults        = { id = "jwtauth" }
+  }
+}
 
 variables {
   name                 = "auth-api"
@@ -49,8 +54,8 @@ run "jwt_routes_attach_the_authoriser_and_others_stay_open" {
   }
 
   assert {
-    condition     = aws_apigatewayv2_authorizer.jwt[0].authorizer_type == "JWT"
-    error_message = "A JWT authoriser must exist when a route asks for one."
+    condition     = aws_apigatewayv2_route.this["GET /auth/users"].authorizer_id == "jwtauth"
+    error_message = "A route with authorizer = jwt must point at the module's JWT authoriser."
   }
 
   assert {

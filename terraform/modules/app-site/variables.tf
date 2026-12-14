@@ -39,6 +39,11 @@ variable "deploy_role_name" {
   type        = string
 }
 
+variable "deploy_role_description" {
+  description = "The Deploy Role's description. The role is adopted, so this must match the live one exactly, or every plan shows a change."
+  type        = string
+}
+
 variable "github_sub" {
   description = "The exact GitHub OIDC `sub` claim the Deploy Role trusts. Some repos use the ID-embedded format, so check it with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` rather than guessing."
   type        = string
@@ -47,4 +52,10 @@ variable "github_sub" {
 variable "github_oidc_provider_arn" {
   description = "The account's GitHub OIDC provider."
   type        = string
+}
+
+variable "tags" {
+  description = "Tags on every resource, on top of the provider's default_tags (e.g. `{ Project = \"auth\" }`)."
+  type        = map(string)
+  default     = {}
 }

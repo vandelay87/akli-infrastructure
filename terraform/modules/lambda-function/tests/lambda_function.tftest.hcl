@@ -58,3 +58,20 @@ run "execution_role_carries_the_policy_passed_in" {
     error_message = "The execution role must carry the inline policy passed in."
   }
 }
+
+run "tags_reach_the_function_role_and_log_group" {
+  command = plan
+
+  variables {
+    tags = { Project = "auth" }
+  }
+
+  assert {
+    condition = alltrue([
+      aws_lambda_function.this.tags.Project == "auth",
+      aws_iam_role.this.tags.Project == "auth",
+      aws_cloudwatch_log_group.this.tags.Project == "auth",
+    ])
+    error_message = "The caller's Project tag must reach the function's resources."
+  }
+}
