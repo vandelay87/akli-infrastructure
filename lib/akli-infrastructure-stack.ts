@@ -75,7 +75,7 @@ export class AkliInfrastructureStack extends Stack {
     // ~$0.06/100K requests at 256 MB
     const ssrFunction = new NodejsFunction(this, 'SsrFunction', {
       runtime: lambda.Runtime.NODEJS_20_X,
-      entry: path.join(__dirname, '..', 'functions', 'site', 'ssr-handler.ts'),
+      entry: path.join(__dirname, '..', 'lambda', 'ssr-handler.ts'),
       handler: 'handler',
       memorySize: 256,
       timeout: Duration.seconds(10),
