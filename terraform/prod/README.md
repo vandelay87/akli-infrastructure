@@ -1,4 +1,4 @@
-# live
+# prod
 
 The Terraform root for all of akli.dev, in one state (spec [0001](../../docs/specs/0001-terraform-migration.md)). It builds on the modules in [`../modules`](../modules):
 
@@ -8,7 +8,7 @@ The Terraform root for all of akli.dev, in one state (spec [0001](../../docs/spe
 
 The `aws` provider defaults to `eu-west-2`. The `aws.us_east_1` alias carries the CloudFront certificates.
 
-State lives in the bucket created by [`bootstrap`](../bootstrap), under `live/terraform.tfstate`. Keep it under `live/`, because the plan role can write only `live/*.tflock`. The bucket name contains the account ID, so `terraform init` passes it in:
+State lives in the bucket created by [`bootstrap`](../bootstrap), under `prod/terraform.tfstate`. Keep it under `prod/`, because the plan role can write only `prod/*.tflock`. The bucket name contains the account ID, so `terraform init` passes it in:
 
 ```sh
 terraform init -backend-config="bucket=akli-terraform-state-$(aws sts get-caller-identity --query Account --output text)"
