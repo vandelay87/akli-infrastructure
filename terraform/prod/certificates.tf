@@ -49,5 +49,5 @@ resource "aws_route53_record" "certificate_validation" {
   name    = local.certificate_validation_options[each.key].resource_record_name
   type    = local.certificate_validation_options[each.key].resource_record_type
   records = [local.certificate_validation_options[each.key].resource_record_value]
-  ttl     = 60
+  ttl     = 300
 }
