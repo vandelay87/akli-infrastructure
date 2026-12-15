@@ -1,0 +1,33 @@
+# Accepted `trivy config terraform/` findings. Each matches what akli.dev runs
+# today under CDK; changing it is out of scope for the Terraform migration
+# (spec 0001). Remove a line when its finding is fixed.
+
+# CloudFront without WAF. Every hostname is static or behind a throttled API
+# stage, and WAF costs more than the rest of the estate put together.
+AWS-0011
+
+# S3 encrypted with SSE-S3 instead of a customer managed KMS key. Nothing in
+# these buckets needs key-level access control, and a CMK adds cost per request.
+AWS-0132
+
+# S3 server access logging off. Nobody reads the logs, and they'd cost storage.
+AWS-0089
+
+# CloudFront access logging off, for the same reason.
+AWS-0010
+
+# Site and App Site buckets unversioned. Each app's CI rebuilds its bucket from
+# git on every deploy, so git is the history. The state bucket is versioned.
+AWS-0090
+
+# HTTP API stages without access logs. The functions log every request, and
+# the stages are throttled.
+AWS-0001
+
+# Log groups encrypted with the CloudWatch default key, not a CMK. They hold
+# function logs only, and they expire (30 or 90 days).
+AWS-0017
+
+# Lambda X-Ray tracing off. Each function is one handler with no fan-out, so
+# traces add cost without showing anything the logs don't.
+AWS-0066

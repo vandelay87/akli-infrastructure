@@ -35,8 +35,11 @@ resource "aws_acm_certificate" "this" {
 
   tags = { Project = "akli-website" }
 
+  # A replacement must be issued before the old one is detached from its
+  # distribution.
   lifecycle {
-    prevent_destroy = true
+    prevent_destroy       = true
+    create_before_destroy = true
   }
 }
 
