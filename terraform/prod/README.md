@@ -10,11 +10,11 @@ The `aws` provider defaults to `eu-west-2`. The `aws.us_east_1` alias carries th
 
 ## Adopted resources
 
-Resources that hold data or are referenced from outside this repo are imported, not recreated. Their `import` blocks live in `imports.tf`, which looks IDs up by name so no account-specific ID is committed. The file goes once the cutover is done.
+Resources that hold data or are referenced from outside this repo are imported, not recreated. Their `import` blocks live in `imports.tf`, which looks the zone and certificate IDs up by name rather than committing them. The file goes once the cutover is done.
 
 - **`dns.tf`**: the `akli.dev` hosted zone. Each service's records live beside the service.
 - **`certificates.tf`**: the seven us-east-1 certificates (site with `www`, api, images, pokedex, sandbox, storybook, plane) and their DNS validation records, keyed by hostname.
-- **`github_oidc.tf`**: the GitHub OIDC provider and the five Deploy Roles. Each role trusts one exact `sub` claim, carried over from CDK character for character. Until the new buckets exist, each role reaches the CDK bucket its app deploys to today, through inline policies that keep their CDK names.
+- **`github_oidc.tf`**: the GitHub OIDC provider and the five Deploy Roles. Each role trusts one exact `sub` claim, carried over from CDK character for character. Until the new buckets exist, each role reaches the CDK bucket and distribution its app deploys to today (the names and IDs the app repos already hold as variables), through inline policies that keep their CDK names.
 
 State lives in the bucket created by [`bootstrap`](../bootstrap), under `prod/terraform.tfstate`. Keep it under `prod/`, because the plan role can write only `prod/*.tflock`. The bucket name contains the account ID, so `terraform init` passes it in:
 

@@ -3,6 +3,11 @@ mock_provider "aws" {
     target = data.aws_caller_identity.current
     values = { account_id = "123456789012" }
   }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-west-2" }
+  }
 }
 
 mock_provider "aws" {
@@ -154,21 +159,24 @@ run "deploy_roles_trust_only_their_repos_main_branch" {
 run "each_deploy_role_reaches_only_its_own_bucket" {
   command = plan
 
-  # Every S3 resource a role's policies name, grouped by role.
+  # Spelled out here, not read from the config, so a swapped bucket fails.
   assert {
-    condition = alltrue([
-      for app in keys(aws_iam_role.deploy) : toset(flatten([
+    condition = {
+      for app, role in aws_iam_role.deploy : app => toset(flatten([
         for p in aws_iam_role_policy.deploy : [
           for s in jsondecode(p.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
-        ] if p.role == aws_iam_role.deploy[app].name
-      ])) == toset(["arn:aws:s3:::${local.deploy_role_buckets[app]}", "arn:aws:s3:::${local.deploy_role_buckets[app]}/*"])
-    ])
+        ] if p.role == role.name
+      ]))
+      } == {
+      for app, bucket in {
+        personal-website = "akliinfrastructurestack-sitebucket397a1860-u4u1zcfchbgg"
+        pokedex          = "akliinfrastructurestack-pokedexbuckete987f38f-ma87rpuh86j4"
+        sandbox          = "akliinfrastructurestack-sandboxbucket298539ac-tm6oohrxtshh"
+        storybook        = "akliinfrastructurestack-storybookbucket39cec964-ob6ykhuu70q6"
+        plane            = "akliinfrastructurestack-paperplanebucketcc9a776a-mubehb2zomus"
+      } : app => toset(["arn:aws:s3:::${bucket}", "arn:aws:s3:::${bucket}/*"])
+    }
     error_message = "A Deploy Role's S3 access must name only its own bucket and that bucket's objects."
-  }
-
-  assert {
-    condition     = length(distinct(values(local.deploy_role_buckets))) == length(aws_iam_role.deploy)
-    error_message = "No two Deploy Roles may share a bucket."
   }
 }
 

@@ -56,5 +56,5 @@ import {
 import {
   for_each = local.deploy_role_policies
   to       = aws_iam_role_policy.deploy[each.key]
-  id       = "${local.deploy_roles[each.value.app].name}:${each.value.name}"
+  id       = "${local.deploy_roles[each.value.app].name}:${each.key}"
 }

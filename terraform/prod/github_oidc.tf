@@ -15,83 +15,105 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  # Each Deploy Role trusts one exact `sub` claim on main. The format is per
-  # repo, not derivable from the name: akli-ui and paper-plane use the
-  # ID-embedded one. Check with
-  # `gh api repos/vandelay87/<repo>/actions/oidc/customization/sub`; never guess.
+  # One entry per Deploy Role.
+  #
+  # - `sub`: the exact GitHub OIDC claim the role trusts on main. The format is
+  #   per repo, not derivable from the name: akli-ui and paper-plane use the
+  #   ID-embedded one. Check with
+  #   `gh api repos/vandelay87/<repo>/actions/oidc/customization/sub`; never guess.
+  # - `bucket` and `distribution_id`: until the cutover, the CDK-made bucket
+  #   and the distribution the app deploys to today (the app repos hold them as
+  #   AWS_S3_BUCKET_NAME and AWS_CLOUDFRONT_DISTRIBUTION_ID). Tickets 6 (#312)
+  #   and 7 (#313) point them at the new buckets and adopted distributions.
+  # - `policies`: CDK spread each role's grants over inline policies with
+  #   generated names. They keep those names until they are rescoped, so
+  #   adoption changes nothing. Each lists the grants it holds.
   deploy_roles = {
-    personal-website = { name = "personal-website-deploy", description = "GitHub Actions OIDC deploy role for personal-website", sub = "repo:vandelay87/personal-website:ref:refs/heads/main" }
-    pokedex          = { name = "pokedex-deploy", description = "GitHub Actions OIDC deploy role for pokedex", sub = "repo:vandelay87/pokedex:ref:refs/heads/main" }
-    sandbox          = { name = "sandbox-deploy", description = "GitHub Actions OIDC deploy role for sand-box", sub = "repo:vandelay87/sand-box:ref:refs/heads/main" }
-    storybook        = { name = "storybook-deploy", description = "GitHub Actions OIDC deploy role for storybook", sub = "repo:vandelay87@20014244/akli-ui@1343905357:ref:refs/heads/main" }
-    plane            = { name = "paper-plane-deploy", description = "GitHub Actions OIDC deploy role for paper-plane", sub = "repo:vandelay87@20014244/paper-plane@1476562557:ref:refs/heads/main" }
-  }
-
-  # Until the cutover, each role reaches the CDK-made bucket its app deploys
-  # to today. Tickets 6 (#312) and 7 (#313) point them at the new buckets.
-  deploy_role_buckets = {
-    personal-website = "akliinfrastructurestack-sitebucket397a1860-u4u1zcfchbgg"
-    pokedex          = "akliinfrastructurestack-pokedexbuckete987f38f-ma87rpuh86j4"
-    sandbox          = "akliinfrastructurestack-sandboxbucket298539ac-tm6oohrxtshh"
-    storybook        = "akliinfrastructurestack-storybookbucket39cec964-ob6ykhuu70q6"
-    plane            = "akliinfrastructurestack-paperplanebucketcc9a776a-mubehb2zomus"
-  }
-
-  # The distributions are adopted with their IDs, which the app repos hold as
-  # AWS_CLOUDFRONT_DISTRIBUTION_ID. Site and App Site tickets replace these
-  # with references.
-  deploy_role_distribution_ids = {
-    personal-website = "E26U1RZQEHCH13"
-    pokedex          = "E1H0FBJL4UTT9M"
-    sandbox          = "E1TVGFHZ9YFTYS"
-    storybook        = "E1EIIN5OIXE9X"
-    plane            = "E3QP66F5GW791M"
+    personal-website = {
+      name            = "personal-website-deploy"
+      description     = "GitHub Actions OIDC deploy role for personal-website"
+      sub             = "repo:vandelay87/personal-website:ref:refs/heads/main"
+      bucket          = "akliinfrastructurestack-sitebucket397a1860-u4u1zcfchbgg"
+      distribution_id = "E26U1RZQEHCH13"
+      policies        = { PersonalWebsiteDeployRoleDefaultPolicy85F25905 = ["bucket", "invalidation", "ssr"] }
+    }
+    pokedex = {
+      name            = "pokedex-deploy"
+      description     = "GitHub Actions OIDC deploy role for pokedex"
+      sub             = "repo:vandelay87/pokedex:ref:refs/heads/main"
+      bucket          = "akliinfrastructurestack-pokedexbuckete987f38f-ma87rpuh86j4"
+      distribution_id = "E1H0FBJL4UTT9M"
+      policies = {
+        PokedexDeployRoleDefaultPolicyD73F05F3        = ["bucket"]
+        PokedexDistributionInvalidationPolicyEECA43A8 = ["invalidation"]
+      }
+    }
+    sandbox = {
+      name            = "sandbox-deploy"
+      description     = "GitHub Actions OIDC deploy role for sand-box"
+      sub             = "repo:vandelay87/sand-box:ref:refs/heads/main"
+      bucket          = "akliinfrastructurestack-sandboxbucket298539ac-tm6oohrxtshh"
+      distribution_id = "E1TVGFHZ9YFTYS"
+      policies = {
+        SandboxDeployRoleDefaultPolicyB529FC77        = ["bucket"]
+        SandboxDistributionInvalidationPolicyDE28FA28 = ["invalidation"]
+      }
+    }
+    storybook = {
+      name            = "storybook-deploy"
+      description     = "GitHub Actions OIDC deploy role for storybook"
+      sub             = "repo:vandelay87@20014244/akli-ui@1343905357:ref:refs/heads/main"
+      bucket          = "akliinfrastructurestack-storybookbucket39cec964-ob6ykhuu70q6"
+      distribution_id = "E1EIIN5OIXE9X"
+      policies = {
+        StorybookDeployRoleDefaultPolicy0AD2E00B        = ["bucket"]
+        StorybookDistributionInvalidationPolicy87C38F63 = ["invalidation"]
+      }
+    }
+    plane = {
+      name            = "paper-plane-deploy"
+      description     = "GitHub Actions OIDC deploy role for paper-plane"
+      sub             = "repo:vandelay87@20014244/paper-plane@1476562557:ref:refs/heads/main"
+      bucket          = "akliinfrastructurestack-paperplanebucketcc9a776a-mubehb2zomus"
+      distribution_id = "E3QP66F5GW791M"
+      policies = {
+        PaperPlaneDeployRoleDefaultPolicy075B2F6A        = ["bucket"]
+        PaperPlaneDistributionInvalidationPolicyE8BCFB34 = ["invalidation"]
+      }
+    }
   }
 
   # personal-website also ships the SSR function's code (ticket 6 adopts it).
-  ssr_function_name = "AkliInfrastructureStack-SsrFunctionD22C6F1E-4L5yOI8lhjIC"
+  ssr_function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:AkliInfrastructureStack-SsrFunctionD22C6F1E-4L5yOI8lhjIC"
 
-  # CDK spread each role's grants over inline policies with generated names.
-  # They keep those names until they are rescoped, so adoption changes nothing.
-  deploy_role_policies = {
-    "personal-website/default" = {
-      app  = "personal-website"
-      name = "PersonalWebsiteDeployRoleDefaultPolicy85F25905"
-      statements = [
-        local.deploy_role_bucket_statement["personal-website"],
-        local.deploy_role_invalidation_statement["personal-website"],
-        {
-          Effect   = "Allow"
-          Action   = ["lambda:GetFunction", "lambda:UpdateFunctionCode"]
-          Resource = "arn:aws:lambda:eu-west-2:${local.account_id}:function:${local.ssr_function_name}"
-        },
-      ]
-    }
-    "pokedex/default"        = { app = "pokedex", name = "PokedexDeployRoleDefaultPolicyD73F05F3", statements = [local.deploy_role_bucket_statement["pokedex"]] }
-    "pokedex/invalidation"   = { app = "pokedex", name = "PokedexDistributionInvalidationPolicyEECA43A8", statements = [local.deploy_role_invalidation_statement["pokedex"]] }
-    "sandbox/default"        = { app = "sandbox", name = "SandboxDeployRoleDefaultPolicyB529FC77", statements = [local.deploy_role_bucket_statement["sandbox"]] }
-    "sandbox/invalidation"   = { app = "sandbox", name = "SandboxDistributionInvalidationPolicyDE28FA28", statements = [local.deploy_role_invalidation_statement["sandbox"]] }
-    "storybook/default"      = { app = "storybook", name = "StorybookDeployRoleDefaultPolicy0AD2E00B", statements = [local.deploy_role_bucket_statement["storybook"]] }
-    "storybook/invalidation" = { app = "storybook", name = "StorybookDistributionInvalidationPolicy87C38F63", statements = [local.deploy_role_invalidation_statement["storybook"]] }
-    "plane/default"          = { app = "plane", name = "PaperPlaneDeployRoleDefaultPolicy075B2F6A", statements = [local.deploy_role_bucket_statement["plane"]] }
-    "plane/invalidation"     = { app = "plane", name = "PaperPlaneDistributionInvalidationPolicyE8BCFB34", statements = [local.deploy_role_invalidation_statement["plane"]] }
-  }
-
-  deploy_role_bucket_statement = {
-    for app, bucket in local.deploy_role_buckets : app => {
-      Effect   = "Allow"
-      Action   = ["s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:PutObject"]
-      Resource = ["arn:aws:s3:::${bucket}", "arn:aws:s3:::${bucket}/*"]
+  deploy_role_grants = {
+    for app, role in local.deploy_roles : app => {
+      bucket = {
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:PutObject"]
+        Resource = ["arn:aws:s3:::${role.bucket}", "arn:aws:s3:::${role.bucket}/*"]
+      }
+      invalidation = {
+        Effect   = "Allow"
+        Action   = "cloudfront:CreateInvalidation"
+        Resource = "arn:aws:cloudfront::${local.account_id}:distribution/${role.distribution_id}"
+      }
+      ssr = {
+        Effect   = "Allow"
+        Action   = ["lambda:GetFunction", "lambda:UpdateFunctionCode"]
+        Resource = local.ssr_function_arn
+      }
     }
   }
 
-  deploy_role_invalidation_statement = {
-    for app, id in local.deploy_role_distribution_ids : app => {
-      Effect   = "Allow"
-      Action   = "cloudfront:CreateInvalidation"
-      Resource = "arn:aws:cloudfront::${local.account_id}:distribution/${id}"
+  deploy_role_policies = merge([
+    for app, role in local.deploy_roles : {
+      for name, grants in role.policies : name => {
+        app        = app
+        statements = [for g in grants : local.deploy_role_grants[app][g]]
+      }
     }
-  }
+  ]...)
 }
 
 resource "aws_iam_role" "deploy" {
@@ -120,7 +142,7 @@ resource "aws_iam_role" "deploy" {
 resource "aws_iam_role_policy" "deploy" {
   for_each = local.deploy_role_policies
 
-  name = each.value.name
+  name = each.key
   role = aws_iam_role.deploy[each.value.app].name
   policy = jsonencode({
     Version   = "2012-10-17"
