@@ -14,7 +14,8 @@ Resources that hold data or are referenced from outside this repo are imported, 
 
 - **`dns.tf`**: the `akli.dev` hosted zone. Each service's records live beside the service.
 - **`certificates.tf`**: the seven us-east-1 certificates (site with `www`, api, images, pokedex, sandbox, storybook, plane) and their DNS validation records, keyed by hostname.
-- **`github_oidc.tf`**: the GitHub OIDC provider and the five Deploy Roles. Each role trusts one exact `sub` claim, carried over from CDK character for character. Until the new buckets exist, each role reaches the CDK bucket and distribution its app deploys to today (the names and IDs the app repos already hold as variables), through inline policies that keep their CDK names.
+- **`github_oidc.tf`**: the GitHub OIDC provider and the five Deploy Roles. Each role trusts one exact `sub` claim, carried over from CDK character for character. personal-website's role reaches the new site bucket, the site distribution and the SSR function through one new `deploy` policy. The App Site roles still reach the CDK buckets their apps deploy to today, through inline policies that keep their CDK names.
+- **`site.tf`**: akli.dev and www (ADR [0002](../../docs/adr/0002-ssr-on-a-streaming-function-url-with-s3-failover.md)). The new `akli-site-<account>` bucket is created; the site distribution, the SSR function, its Function URL and log group, and the A records are adopted. Terraform owns the SSR function's configuration (Node 24, arm64, a new `site-ssr` role) and ignores its code, which personal-website ships. The function's name stays CDK's generated one, because personal-website deploys to it by name.
 
 State lives in the bucket created by [`bootstrap`](../bootstrap), under `prod/terraform.tfstate`. Keep it under `prod/`, because the plan role can write only `prod/*.tflock`. The bucket name contains the account ID, so `terraform init` passes it in:
 

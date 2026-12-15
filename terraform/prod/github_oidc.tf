@@ -21,21 +21,24 @@ locals {
   #   per repo, not derivable from the name: akli-ui and paper-plane use the
   #   ID-embedded one. Check with
   #   `gh api repos/vandelay87/<repo>/actions/oidc/customization/sub`; never guess.
-  # - `bucket` and `distribution_id`: until the cutover, the CDK-made bucket
-  #   and the distribution the app deploys to today (the app repos hold them as
-  #   AWS_S3_BUCKET_NAME and AWS_CLOUDFRONT_DISTRIBUTION_ID). Tickets 6 (#312)
-  #   and 7 (#313) point them at the new buckets and adopted distributions.
+  # - `bucket` and `distribution_id`: the bucket the app deploys to and the
+  #   distribution it invalidates. personal-website's point at the new site
+  #   bucket and the adopted site distribution. The App Sites' are still the
+  #   CDK-made buckets the app repos hold as AWS_S3_BUCKET_NAME until ticket 7
+  #   (#313) points them at theirs.
   # - `policies`: CDK spread each role's grants over inline policies with
-  #   generated names. They keep those names until they are rescoped, so
-  #   adoption changes nothing. Each lists the grants it holds.
+  #   generated names. A role keeps those names until it is rescoped, so
+  #   adoption changes nothing; a rescoped role gets one new policy, `deploy`,
+  #   and CloudFormation deletes the old one with its stack. Each lists the
+  #   grants it holds.
   deploy_roles = {
     personal-website = {
       name            = "personal-website-deploy"
       description     = "GitHub Actions OIDC deploy role for personal-website"
       sub             = "repo:vandelay87/personal-website:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-sitebucket397a1860-u4u1zcfchbgg"
-      distribution_id = "E26U1RZQEHCH13"
-      policies        = { PersonalWebsiteDeployRoleDefaultPolicy85F25905 = ["bucket", "invalidation", "ssr"] }
+      bucket          = local.site_bucket_name
+      distribution_id = aws_cloudfront_distribution.site.id
+      policies        = { deploy = ["bucket", "invalidation", "ssr"] }
     }
     pokedex = {
       name            = "pokedex-deploy"
@@ -83,9 +86,6 @@ locals {
     }
   }
 
-  # personal-website also ships the SSR function's code (ticket 6 adopts it).
-  ssr_function_arn = "arn:aws:lambda:${local.region}:${local.account_id}:function:AkliInfrastructureStack-SsrFunctionD22C6F1E-4L5yOI8lhjIC"
-
   deploy_role_grants = {
     for app, role in local.deploy_roles : app => {
       bucket = {
@@ -101,7 +101,7 @@ locals {
       ssr = {
         Effect   = "Allow"
         Action   = ["lambda:GetFunction", "lambda:UpdateFunctionCode"]
-        Resource = local.ssr_function_arn
+        Resource = aws_lambda_function.ssr.arn
       }
     }
   }
