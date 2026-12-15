@@ -13,6 +13,9 @@ AWS-0132
 # S3 server access logging off. Nobody reads the logs, and they'd cost storage.
 AWS-0089
 
+# CloudFront access logging off, for the same reason.
+AWS-0010
+
 # Site and App Site buckets unversioned. Each app's CI rebuilds its bucket from
 # git on every deploy, so git is the history. The state bucket is versioned.
 AWS-0090
