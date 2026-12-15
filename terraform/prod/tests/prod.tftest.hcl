@@ -3,11 +3,6 @@ mock_provider "aws" {
     target = data.aws_caller_identity.current
     values = { account_id = "123456789012" }
   }
-
-  override_data {
-    target = data.aws_region.current
-    values = { region = "eu-west-2" }
-  }
 }
 
 mock_provider "aws" {

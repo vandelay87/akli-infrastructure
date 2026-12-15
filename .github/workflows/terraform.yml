@@ -1,0 +1,173 @@
+name: Terraform
+
+# Runs beside the CDK workflow until the cutover (spec 0001). Pull requests get
+# every check and a plan comment. There is no apply yet.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # OIDC for the plan role
+  pull-requests: write # the plan comment
+
+# One plan per PR at a time. Don't cancel a running plan, because it holds the
+# state lock.
+concurrency:
+  group: terraform-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  check-and-plan:
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        # version comes from the "packageManager" field in package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+          cache-dependency-path: '**/pnpm-lock.yaml'
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Read Terraform version
+        id: tf-version
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ steps.tf-version.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+
+      # Every root and module, offline. `terraform test` runs against mocked
+      # providers, so it needs no credentials.
+      - name: Terraform validate and test
+        run: |
+          for dir in terraform/bootstrap terraform/prod terraform/modules/*/; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false
+            terraform -chdir="$dir" validate
+            terraform -chdir="$dir" test
+            echo "::endgroup::"
+          done
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+
+      - name: TFLint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # plugin download rate limit
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl"
+
+      # Pinned by commit: Aquasecurity's action tags have been hijacked before.
+      - name: Setup Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+
+      # Accepted findings, each with its reason, are in .trivyignore.
+      - name: Trivy config scan
+        run: trivy config --exit-code 1 terraform/
+
+      # Dependabot can't assume roles (it gets no OIDC token or Actions
+      # secrets), so its PRs stop after the offline checks above.
+      - name: Configure AWS credentials
+        if: github.actor != 'dependabot[bot]'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: eu-west-2
+
+      # The state bucket name carries the account ID, which stays out of the
+      # repo (terraform/prod/README.md).
+      - name: Terraform init (prod)
+        if: github.actor != 'dependabot[bot]'
+        working-directory: terraform/prod
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          terraform init -backend-config="bucket=akli-terraform-state-$account"
+
+      # The comment step below reports a failed plan, then the last step fails
+      # the job.
+      - name: Terraform plan (prod)
+        id: plan
+        if: github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        working-directory: terraform/prod
+        run: |
+          set -o pipefail
+          terraform plan -no-color -lock-timeout=5m -out=tfplan 2>&1 | tee "$RUNNER_TEMP/plan.txt"
+
+      # One comment per PR, found by its marker and edited on every push.
+      - name: Comment plan on PR
+        if: github.actor != 'dependabot[bot]' && steps.plan.outcome != 'skipped'
+        uses: actions/github-script@v9
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan:prod -->';
+            const limit = 60000; // GitHub caps a comment at 65,536 characters
+            let plan = fs.readFileSync(`${process.env.RUNNER_TEMP}/plan.txt`, 'utf8');
+            if (plan.length > limit) {
+              plan = '…(truncated, full plan in the run log)…\n' + plan.slice(-limit);
+            }
+            const ok = process.env.PLAN_OUTCOME === 'success';
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              marker,
+              `### Terraform plan: \`terraform/prod\` ${ok ? '✅' : '❌ failed'}`,
+              '',
+              `For ${context.payload.pull_request.head.sha.slice(0, 7)}, [run log](${run}).`,
+              '',
+              '<details><summary>Plan output</summary>',
+              '',
+              '```',
+              plan.trim(),
+              '```',
+              '',
+              '</details>',
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const existing = comments.find((c) => c.user.type === 'Bot' && c.body.startsWith(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      - name: Fail if plan failed
+        if: steps.plan.outcome == 'failure'
+        run: exit 1

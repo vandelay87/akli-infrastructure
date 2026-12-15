@@ -20,3 +20,16 @@ updates:
         update-types:
           - minor
           - patch
+
+  - package-ecosystem: terraform
+    directories:
+      - "/terraform/prod"
+      - "/terraform/bootstrap"
+      - "/terraform/modules/*"
+    schedule:
+      interval: weekly
+    groups:
+      terraform-minor-and-patch:
+        update-types:
+          - minor
+          - patch
