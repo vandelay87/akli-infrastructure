@@ -65,6 +65,164 @@ override_resource {
   override_during = plan
 }
 
+# App Sites: the distributions, their records and the Deploy Roles. A
+# for_each module's resources are overridden one instance at a time.
+override_resource {
+  target          = module.app_site["pokedex"].aws_cloudfront_distribution.this
+  override_during = plan
+  values = {
+    arn            = "arn:aws:cloudfront::123456789012:distribution/EPOKEDEX"
+    domain_name    = "dpokedex.cloudfront.net"
+    hosted_zone_id = "Z2FDTNDATAQYW2"
+  }
+}
+
+# New resources the adopted distribution references.
+override_resource {
+  target          = module.app_site["pokedex"].aws_s3_bucket.this
+  override_during = plan
+  values          = { bucket_regional_domain_name = "akli-pokedex-123456789012.s3.eu-west-2.amazonaws.com" }
+}
+
+override_resource {
+  target          = module.app_site["pokedex"].aws_cloudfront_origin_access_control.this
+  override_during = plan
+  values          = { id = "OAC-POKEDEX" }
+}
+
+override_resource {
+  target          = module.app_site["pokedex"].aws_cloudfront_response_headers_policy.this
+  override_during = plan
+  values          = { id = "HEADERS-POKEDEX" }
+}
+
+override_resource {
+  target          = module.app_site["pokedex"].aws_route53_record.this
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["pokedex"].aws_iam_role.deploy
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["sandbox"].aws_cloudfront_distribution.this
+  override_during = plan
+  values = {
+    arn            = "arn:aws:cloudfront::123456789012:distribution/ESANDBOX"
+    domain_name    = "dsandbox.cloudfront.net"
+    hosted_zone_id = "Z2FDTNDATAQYW2"
+  }
+}
+
+# New resources the adopted distribution references.
+override_resource {
+  target          = module.app_site["sandbox"].aws_s3_bucket.this
+  override_during = plan
+  values          = { bucket_regional_domain_name = "akli-sandbox-123456789012.s3.eu-west-2.amazonaws.com" }
+}
+
+override_resource {
+  target          = module.app_site["sandbox"].aws_cloudfront_origin_access_control.this
+  override_during = plan
+  values          = { id = "OAC-SANDBOX" }
+}
+
+override_resource {
+  target          = module.app_site["sandbox"].aws_cloudfront_response_headers_policy.this
+  override_during = plan
+  values          = { id = "HEADERS-SANDBOX" }
+}
+
+override_resource {
+  target          = module.app_site["sandbox"].aws_route53_record.this
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["sandbox"].aws_iam_role.deploy
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["storybook"].aws_cloudfront_distribution.this
+  override_during = plan
+  values = {
+    arn            = "arn:aws:cloudfront::123456789012:distribution/ESTORYBOOK"
+    domain_name    = "dstorybook.cloudfront.net"
+    hosted_zone_id = "Z2FDTNDATAQYW2"
+  }
+}
+
+# New resources the adopted distribution references.
+override_resource {
+  target          = module.app_site["storybook"].aws_s3_bucket.this
+  override_during = plan
+  values          = { bucket_regional_domain_name = "akli-storybook-123456789012.s3.eu-west-2.amazonaws.com" }
+}
+
+override_resource {
+  target          = module.app_site["storybook"].aws_cloudfront_origin_access_control.this
+  override_during = plan
+  values          = { id = "OAC-STORYBOOK" }
+}
+
+override_resource {
+  target          = module.app_site["storybook"].aws_cloudfront_response_headers_policy.this
+  override_during = plan
+  values          = { id = "HEADERS-STORYBOOK" }
+}
+
+override_resource {
+  target          = module.app_site["storybook"].aws_route53_record.this
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["storybook"].aws_iam_role.deploy
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["plane"].aws_cloudfront_distribution.this
+  override_during = plan
+  values = {
+    arn            = "arn:aws:cloudfront::123456789012:distribution/EPLANE"
+    domain_name    = "dplane.cloudfront.net"
+    hosted_zone_id = "Z2FDTNDATAQYW2"
+  }
+}
+
+# New resources the adopted distribution references.
+override_resource {
+  target          = module.app_site["plane"].aws_s3_bucket.this
+  override_during = plan
+  values          = { bucket_regional_domain_name = "akli-plane-123456789012.s3.eu-west-2.amazonaws.com" }
+}
+
+override_resource {
+  target          = module.app_site["plane"].aws_cloudfront_origin_access_control.this
+  override_during = plan
+  values          = { id = "OAC-PLANE" }
+}
+
+override_resource {
+  target          = module.app_site["plane"].aws_cloudfront_response_headers_policy.this
+  override_during = plan
+  values          = { id = "HEADERS-PLANE" }
+}
+
+override_resource {
+  target          = module.app_site["plane"].aws_route53_record.this
+  override_during = plan
+}
+
+override_resource {
+  target          = module.app_site["plane"].aws_iam_role.deploy
+  override_during = plan
+}
+
 # New resources that an adopted one references, or whose IDs the assertions
 # compare: a mocked import fails on unknown values, and the IDs must be known
 # at plan time to tell the resources apart.
@@ -151,6 +309,7 @@ override_resource {
   target          = aws_acm_certificate.this["pokedex"]
   override_during = plan
   values = {
+    arn = "arn:aws:acm:us-east-1:123456789012:certificate/pokedex"
     domain_validation_options = [
       { domain_name = "pokedex.akli.dev", resource_record_name = "_pokedex.pokedex.akli.dev.", resource_record_type = "CNAME", resource_record_value = "_pokedex.acm-validations.aws." },
     ]
@@ -161,6 +320,7 @@ override_resource {
   target          = aws_acm_certificate.this["sandbox"]
   override_during = plan
   values = {
+    arn = "arn:aws:acm:us-east-1:123456789012:certificate/sandbox"
     domain_validation_options = [
       { domain_name = "sandbox.akli.dev", resource_record_name = "_sandbox.sandbox.akli.dev.", resource_record_type = "CNAME", resource_record_value = "_sandbox.acm-validations.aws." },
     ]
@@ -171,6 +331,7 @@ override_resource {
   target          = aws_acm_certificate.this["storybook"]
   override_during = plan
   values = {
+    arn = "arn:aws:acm:us-east-1:123456789012:certificate/storybook"
     domain_validation_options = [
       { domain_name = "storybook.akli.dev", resource_record_name = "_storybook.storybook.akli.dev.", resource_record_type = "CNAME", resource_record_value = "_storybook.acm-validations.aws." },
     ]
@@ -181,6 +342,7 @@ override_resource {
   target          = aws_acm_certificate.this["plane"]
   override_during = plan
   values = {
+    arn = "arn:aws:acm:us-east-1:123456789012:certificate/plane"
     domain_validation_options = [
       { domain_name = "plane.akli.dev", resource_record_name = "_plane.plane.akli.dev.", resource_record_type = "CNAME", resource_record_value = "_plane.acm-validations.aws." },
     ]
@@ -194,8 +356,11 @@ run "deploy_roles_trust_only_their_repos_main_branch" {
   # paper-plane use GitHub's ID-embedded sub format (#253, #284).
   assert {
     condition = {
-      for app, role in aws_iam_role.deploy : app => [
-        for s in jsondecode(role.assume_role_policy).Statement : {
+      for app, trust in merge(
+        { for app, role in aws_iam_role.deploy : app => role.assume_role_policy },
+        { for app, site in module.app_site : app => site.deploy_role.assume_role_policy },
+        ) : app => [
+        for s in jsondecode(trust).Statement : {
           action    = s.Action
           federated = s.Principal.Federated
           condition = s.Condition
@@ -223,7 +388,10 @@ run "deploy_roles_trust_only_their_repos_main_branch" {
   }
 
   assert {
-    condition = toset([for role in aws_iam_role.deploy : role.name]) == toset([
+    condition = toset(concat(
+      [for role in aws_iam_role.deploy : role.name],
+      [for site in module.app_site : site.deploy_role.name],
+      )) == toset([
       "personal-website-deploy", "pokedex-deploy", "sandbox-deploy", "storybook-deploy", "paper-plane-deploy",
     ])
     error_message = "The five Deploy Roles keep their names: their ARNs are variables in the app repos."
@@ -235,19 +403,26 @@ run "each_deploy_role_reaches_only_its_own_bucket" {
 
   # Spelled out here, not read from the config, so a swapped bucket fails.
   assert {
-    condition = {
-      for app, role in aws_iam_role.deploy : app => toset(flatten([
-        for p in aws_iam_role_policy.deploy : [
-          for s in jsondecode(p.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
-        ] if p.role == role.name
-      ]))
-      } == {
+    condition = merge(
+      {
+        for app, role in aws_iam_role.deploy : app => toset(flatten([
+          for p in aws_iam_role_policy.deploy : [
+            for s in jsondecode(p.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
+          ] if p.role == role.name
+        ]))
+      },
+      {
+        for app, site in module.app_site : app => toset(flatten([
+          for s in jsondecode(site.deploy_role.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
+        ]))
+      },
+      ) == {
       for app, bucket in {
         personal-website = "akli-site-123456789012"
-        pokedex          = "akliinfrastructurestack-pokedexbuckete987f38f-ma87rpuh86j4"
-        sandbox          = "akliinfrastructurestack-sandboxbucket298539ac-tm6oohrxtshh"
-        storybook        = "akliinfrastructurestack-storybookbucket39cec964-ob6ykhuu70q6"
-        plane            = "akliinfrastructurestack-paperplanebucketcc9a776a-mubehb2zomus"
+        pokedex          = "akli-pokedex-123456789012"
+        sandbox          = "akli-sandbox-123456789012"
+        storybook        = "akli-storybook-123456789012"
+        plane            = "akli-plane-123456789012"
       } : app => toset(["arn:aws:s3:::${bucket}", "arn:aws:s3:::${bucket}/*"])
     }
     error_message = "A Deploy Role's S3 access must name only its own bucket and that bucket's objects."
@@ -421,5 +596,64 @@ run "site_bucket_is_private_and_tls_only" {
       s.Effect == "Deny" && s.Condition == { Bool = { "aws:SecureTransport" = "false" } }
     ])
     error_message = "The site bucket policy must deny requests that don't use TLS."
+  }
+}
+
+# --- App Sites (ADR 0003) ---
+
+run "storybook_may_frame_itself_and_the_other_app_sites_may_not" {
+  command = plan
+
+  # Storybook's manager UI frames its own iframe.html (#255).
+  assert {
+    condition = {
+      for app, site in module.app_site : app => site.frame_option
+      } == {
+      pokedex   = "DENY"
+      sandbox   = "DENY"
+      storybook = "SAMEORIGIN"
+      plane     = "DENY"
+    }
+    error_message = "Storybook must send X-Frame-Options SAMEORIGIN and every other App Site DENY."
+  }
+}
+
+run "each_app_site_role_invalidates_only_its_own_distribution" {
+  command = plan
+
+  assert {
+    condition = {
+      for app, site in module.app_site : app => toset(flatten([
+        for s in jsondecode(site.deploy_role.policy).Statement : s.Resource if s.Action == "cloudfront:CreateInvalidation"
+      ]))
+      } == {
+      for app in ["pokedex", "sandbox", "storybook", "plane"] :
+      app => toset(["arn:aws:cloudfront::123456789012:distribution/E${upper(app)}"])
+    }
+    error_message = "Each App Site's Deploy Role must invalidate its own distribution and nothing else."
+  }
+
+  assert {
+    condition = alltrue([
+      for site in module.app_site : !strcontains(site.deploy_role.policy, "lambda:")
+    ])
+    error_message = "No App Site's Deploy Role may touch the SSR function."
+  }
+}
+
+run "app_site_certificates_carry_their_apps_project_tag" {
+  command = plan
+
+  # #311 adopted them as akli-website; every App Site resource is tagged for its app.
+  assert {
+    condition = {
+      for app in ["pokedex", "sandbox", "storybook", "plane"] : app => aws_acm_certificate.this[app].tags.Project
+      } == {
+      pokedex   = "akli-pokedex"
+      sandbox   = "akli-sandbox"
+      storybook = "akli-storybook"
+      plane     = "akli-plane"
+    }
+    error_message = "Each App Site's certificate must carry Project = akli-<app>."
   }
 }

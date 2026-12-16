@@ -155,6 +155,12 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = var.tags
+
+  # Each app repo holds the distribution's ID as a GitHub variable, so a
+  # replacement would break its deploys.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_route53_record" "this" {

@@ -15,22 +15,16 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  # One entry per Deploy Role.
+  # One entry per Deploy Role outside the App Sites, whose roles the app-site
+  # module owns (app_sites.tf).
   #
   # - `sub`: the exact GitHub OIDC claim the role trusts on main. The format is
   #   per repo, not derivable from the name: akli-ui and paper-plane use the
   #   ID-embedded one. Check with
   #   `gh api repos/vandelay87/<repo>/actions/oidc/customization/sub`; never guess.
   # - `bucket` and `distribution_id`: the bucket the app deploys to and the
-  #   distribution it invalidates. personal-website's point at the new site
-  #   bucket and the adopted site distribution. The App Sites' are still the
-  #   CDK-made buckets the app repos hold as AWS_S3_BUCKET_NAME until ticket 7
-  #   (#313) points them at theirs.
-  # - `policies`: CDK spread each role's grants over inline policies with
-  #   generated names. A role keeps those names until it is rescoped, so
-  #   adoption changes nothing; a rescoped role gets one new policy, `deploy`,
-  #   and CloudFormation deletes the old one with its stack. Each lists the
-  #   grants it holds.
+  #   distribution it invalidates.
+  # - `policies`: each policy's name and the grants it holds.
   deploy_roles = {
     personal-website = {
       name            = "personal-website-deploy"
@@ -39,50 +33,6 @@ locals {
       bucket          = local.site_bucket_name
       distribution_id = aws_cloudfront_distribution.site.id
       policies        = { deploy = ["bucket", "invalidation", "ssr"] }
-    }
-    pokedex = {
-      name            = "pokedex-deploy"
-      description     = "GitHub Actions OIDC deploy role for pokedex"
-      sub             = "repo:vandelay87/pokedex:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-pokedexbuckete987f38f-ma87rpuh86j4"
-      distribution_id = "E1H0FBJL4UTT9M"
-      policies = {
-        PokedexDeployRoleDefaultPolicyD73F05F3        = ["bucket"]
-        PokedexDistributionInvalidationPolicyEECA43A8 = ["invalidation"]
-      }
-    }
-    sandbox = {
-      name            = "sandbox-deploy"
-      description     = "GitHub Actions OIDC deploy role for sand-box"
-      sub             = "repo:vandelay87/sand-box:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-sandboxbucket298539ac-tm6oohrxtshh"
-      distribution_id = "E1TVGFHZ9YFTYS"
-      policies = {
-        SandboxDeployRoleDefaultPolicyB529FC77        = ["bucket"]
-        SandboxDistributionInvalidationPolicyDE28FA28 = ["invalidation"]
-      }
-    }
-    storybook = {
-      name            = "storybook-deploy"
-      description     = "GitHub Actions OIDC deploy role for storybook"
-      sub             = "repo:vandelay87@20014244/akli-ui@1343905357:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-storybookbucket39cec964-ob6ykhuu70q6"
-      distribution_id = "E1EIIN5OIXE9X"
-      policies = {
-        StorybookDeployRoleDefaultPolicy0AD2E00B        = ["bucket"]
-        StorybookDistributionInvalidationPolicy87C38F63 = ["invalidation"]
-      }
-    }
-    plane = {
-      name            = "paper-plane-deploy"
-      description     = "GitHub Actions OIDC deploy role for paper-plane"
-      sub             = "repo:vandelay87@20014244/paper-plane@1476562557:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-paperplanebucketcc9a776a-mubehb2zomus"
-      distribution_id = "E3QP66F5GW791M"
-      policies = {
-        PaperPlaneDeployRoleDefaultPolicy075B2F6A        = ["bucket"]
-        PaperPlaneDistributionInvalidationPolicyE8BCFB34 = ["invalidation"]
-      }
     }
   }
 

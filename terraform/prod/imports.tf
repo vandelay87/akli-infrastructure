@@ -53,13 +53,6 @@ import {
   id       = each.value.name
 }
 
-# Rescoped roles' `deploy` policies are new; only the CDK-named ones exist.
-import {
-  for_each = { for name, p in local.deploy_role_policies : name => p if name != "deploy" }
-  to       = aws_iam_role_policy.deploy[each.key]
-  id       = "${local.deploy_roles[each.value.app].name}:${each.key}"
-}
-
 # --- Site ---
 
 import {
@@ -87,4 +80,39 @@ import {
   for_each = toset([for h in local.site_hostnames : "${h}_A"])
   to       = aws_route53_record.site[each.key]
   id       = "${data.aws_route53_zone.akli_dev.zone_id}_${each.key}"
+}
+
+# --- App Sites ---
+
+locals {
+  # Distribution IDs are GitHub variables in the app repos, not secrets.
+  app_site_distribution_ids = {
+    pokedex   = "E1H0FBJL4UTT9M"
+    sandbox   = "E1TVGFHZ9YFTYS"
+    storybook = "E1EIIN5OIXE9X"
+    plane     = "E3QP66F5GW791M"
+  }
+}
+
+import {
+  for_each = local.app_site_distribution_ids
+  to       = module.app_site[each.key].aws_cloudfront_distribution.this
+  id       = each.value
+}
+
+import {
+  for_each = local.app_site_distribution_ids
+  to       = module.app_site[each.key].aws_iam_role.deploy
+  id       = local.app_sites[each.key].deploy_role_name
+}
+
+import {
+  for_each = {
+    for pair in setproduct(keys(local.app_site_distribution_ids), ["A", "AAAA"]) : "${pair[0]}_${pair[1]}" => {
+      app  = pair[0]
+      type = pair[1]
+    }
+  }
+  to = module.app_site[each.value.app].aws_route53_record.this[each.value.type]
+  id = "${data.aws_route53_zone.akli_dev.zone_id}_${each.value.app}.${local.domain}_${each.value.type}"
 }
