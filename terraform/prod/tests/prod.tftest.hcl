@@ -632,19 +632,21 @@ run "each_app_site_role_invalidates_only_its_own_distribution" {
 
 }
 
-run "app_site_certificates_carry_their_apps_project_tag" {
+run "each_certificate_carries_its_services_project_tag" {
   command = plan
 
-  # #311 adopted them as akli-website; every App Site resource is tagged for its app.
+  # A certificate belongs to the service whose hostname it covers. #311
+  # adopted them all as akli-website.
   assert {
-    condition = {
-      for app in ["pokedex", "sandbox", "storybook", "plane"] : app => aws_acm_certificate.this[app].tags.Project
-      } == {
+    condition = { for k, cert in aws_acm_certificate.this : k => cert.tags.Project } == {
+      site      = "akli-website"
+      api       = "akli-api"
+      images    = "akli-images"
       pokedex   = "akli-pokedex"
       sandbox   = "akli-sandbox"
       storybook = "akli-storybook"
       plane     = "akli-plane"
     }
-    error_message = "Each App Site's certificate must carry Project = akli-<app>."
+    error_message = "Each certificate must carry its service's Project tag: akli-website, akli-api, akli-images or akli-<app>."
   }
 }

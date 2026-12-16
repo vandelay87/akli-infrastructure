@@ -5,8 +5,8 @@ locals {
   # Plus one per App Site (app_sites.tf), keyed by its subdomain.
   certificates = merge({
     site   = { domain_name = local.domain, subject_alternative_names = ["www.${local.domain}"], project = "akli-website" }
-    api    = { domain_name = "api.${local.domain}", subject_alternative_names = [], project = "akli-website" }
-    images = { domain_name = "images.${local.domain}", subject_alternative_names = [], project = "akli-website" }
+    api    = { domain_name = "api.${local.domain}", subject_alternative_names = [], project = "akli-api" }
+    images = { domain_name = "images.${local.domain}", subject_alternative_names = [], project = "akli-images" }
     }, {
     for app in keys(local.app_sites) : app => {
       domain_name               = "${app}.${local.domain}"
