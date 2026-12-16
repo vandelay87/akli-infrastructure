@@ -129,17 +129,21 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   # SPA fallback. The bucket is private and grants no ListBucket, so a missing
-  # key comes back as 403, not 404: both serve the app shell.
+  # key comes back as 403, not 404: both serve the app shell. The 300 s error
+  # cache is CloudFront's default, which the CDK distributions run with;
+  # leaving it unset would make every plan show a change.
   custom_error_response {
-    error_code         = 403
-    response_code      = 200
-    response_page_path = "/index.html"
+    error_code            = 403
+    response_code         = 200
+    response_page_path    = "/index.html"
+    error_caching_min_ttl = 300
   }
 
   custom_error_response {
-    error_code         = 404
-    response_code      = 200
-    response_page_path = "/index.html"
+    error_code            = 404
+    response_code         = 200
+    response_page_path    = "/index.html"
+    error_caching_min_ttl = 300
   }
 
   viewer_certificate {
@@ -155,6 +159,12 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   tags = var.tags
+
+  # Each app repo holds the distribution's ID as a GitHub variable, so a
+  # replacement would break its deploys.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_route53_record" "this" {

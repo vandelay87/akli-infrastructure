@@ -2,15 +2,18 @@
 # takes certificates from us-east-1. One certificate per hostname, no SANs or
 # wildcards, except the site's, which also covers www.
 locals {
-  certificates = {
-    site      = { domain_name = local.domain, subject_alternative_names = ["www.${local.domain}"] }
-    api       = { domain_name = "api.${local.domain}", subject_alternative_names = [] }
-    images    = { domain_name = "images.${local.domain}", subject_alternative_names = [] }
-    pokedex   = { domain_name = "pokedex.${local.domain}", subject_alternative_names = [] }
-    sandbox   = { domain_name = "sandbox.${local.domain}", subject_alternative_names = [] }
-    storybook = { domain_name = "storybook.${local.domain}", subject_alternative_names = [] }
-    plane     = { domain_name = "plane.${local.domain}", subject_alternative_names = [] }
-  }
+  # Plus one per App Site (app_sites.tf), keyed by its subdomain.
+  certificates = merge({
+    site   = { domain_name = local.domain, subject_alternative_names = ["www.${local.domain}"], project = "akli-website" }
+    api    = { domain_name = "api.${local.domain}", subject_alternative_names = [], project = "akli-api" }
+    images = { domain_name = "images.${local.domain}", subject_alternative_names = [], project = "akli-images" }
+    }, {
+    for app in keys(local.app_sites) : app => {
+      domain_name               = "${app}.${local.domain}"
+      subject_alternative_names = []
+      project                   = "akli-${app}"
+    }
+  })
 
   # Every name a certificate covers, known before any certificate is read, so
   # it can key the validation records.
@@ -33,7 +36,7 @@ resource "aws_acm_certificate" "this" {
   subject_alternative_names = each.value.subject_alternative_names
   validation_method         = "DNS"
 
-  tags = { Project = "akli-website" }
+  tags = { Project = each.value.project }
 
   # A replacement must be issued before the old one is detached from its
   # distribution.

@@ -14,113 +14,16 @@ resource "aws_iam_openid_connect_provider" "github" {
   tags = { Project = "akli-website" }
 }
 
-locals {
-  # One entry per Deploy Role.
-  #
-  # - `sub`: the exact GitHub OIDC claim the role trusts on main. The format is
-  #   per repo, not derivable from the name: akli-ui and paper-plane use the
-  #   ID-embedded one. Check with
-  #   `gh api repos/vandelay87/<repo>/actions/oidc/customization/sub`; never guess.
-  # - `bucket` and `distribution_id`: the bucket the app deploys to and the
-  #   distribution it invalidates. personal-website's point at the new site
-  #   bucket and the adopted site distribution. The App Sites' are still the
-  #   CDK-made buckets the app repos hold as AWS_S3_BUCKET_NAME until ticket 7
-  #   (#313) points them at theirs.
-  # - `policies`: CDK spread each role's grants over inline policies with
-  #   generated names. A role keeps those names until it is rescoped, so
-  #   adoption changes nothing; a rescoped role gets one new policy, `deploy`,
-  #   and CloudFormation deletes the old one with its stack. Each lists the
-  #   grants it holds.
-  deploy_roles = {
-    personal-website = {
-      name            = "personal-website-deploy"
-      description     = "GitHub Actions OIDC deploy role for personal-website"
-      sub             = "repo:vandelay87/personal-website:ref:refs/heads/main"
-      bucket          = local.site_bucket_name
-      distribution_id = aws_cloudfront_distribution.site.id
-      policies        = { deploy = ["bucket", "invalidation", "ssr"] }
-    }
-    pokedex = {
-      name            = "pokedex-deploy"
-      description     = "GitHub Actions OIDC deploy role for pokedex"
-      sub             = "repo:vandelay87/pokedex:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-pokedexbuckete987f38f-ma87rpuh86j4"
-      distribution_id = "E1H0FBJL4UTT9M"
-      policies = {
-        PokedexDeployRoleDefaultPolicyD73F05F3        = ["bucket"]
-        PokedexDistributionInvalidationPolicyEECA43A8 = ["invalidation"]
-      }
-    }
-    sandbox = {
-      name            = "sandbox-deploy"
-      description     = "GitHub Actions OIDC deploy role for sand-box"
-      sub             = "repo:vandelay87/sand-box:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-sandboxbucket298539ac-tm6oohrxtshh"
-      distribution_id = "E1TVGFHZ9YFTYS"
-      policies = {
-        SandboxDeployRoleDefaultPolicyB529FC77        = ["bucket"]
-        SandboxDistributionInvalidationPolicyDE28FA28 = ["invalidation"]
-      }
-    }
-    storybook = {
-      name            = "storybook-deploy"
-      description     = "GitHub Actions OIDC deploy role for storybook"
-      sub             = "repo:vandelay87@20014244/akli-ui@1343905357:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-storybookbucket39cec964-ob6ykhuu70q6"
-      distribution_id = "E1EIIN5OIXE9X"
-      policies = {
-        StorybookDeployRoleDefaultPolicy0AD2E00B        = ["bucket"]
-        StorybookDistributionInvalidationPolicy87C38F63 = ["invalidation"]
-      }
-    }
-    plane = {
-      name            = "paper-plane-deploy"
-      description     = "GitHub Actions OIDC deploy role for paper-plane"
-      sub             = "repo:vandelay87@20014244/paper-plane@1476562557:ref:refs/heads/main"
-      bucket          = "akliinfrastructurestack-paperplanebucketcc9a776a-mubehb2zomus"
-      distribution_id = "E3QP66F5GW791M"
-      policies = {
-        PaperPlaneDeployRoleDefaultPolicy075B2F6A        = ["bucket"]
-        PaperPlaneDistributionInvalidationPolicyE8BCFB34 = ["invalidation"]
-      }
-    }
-  }
-
-  deploy_role_grants = {
-    for app, role in local.deploy_roles : app => {
-      bucket = {
-        Effect   = "Allow"
-        Action   = ["s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:PutObject"]
-        Resource = ["arn:aws:s3:::${role.bucket}", "arn:aws:s3:::${role.bucket}/*"]
-      }
-      invalidation = {
-        Effect   = "Allow"
-        Action   = "cloudfront:CreateInvalidation"
-        Resource = "arn:aws:cloudfront::${local.account_id}:distribution/${role.distribution_id}"
-      }
-      ssr = {
-        Effect   = "Allow"
-        Action   = ["lambda:GetFunction", "lambda:UpdateFunctionCode"]
-        Resource = aws_lambda_function.ssr.arn
-      }
-    }
-  }
-
-  deploy_role_policies = merge([
-    for app, role in local.deploy_roles : {
-      for name, grants in role.policies : name => {
-        app        = app
-        statements = [for g in grants : local.deploy_role_grants[app][g]]
-      }
-    }
-  ]...)
-}
-
-resource "aws_iam_role" "deploy" {
-  for_each = local.deploy_roles
-
-  name        = each.value.name
-  description = each.value.description
+# personal-website's Deploy Role. The App Sites' roles live in the app-site
+# module (app_sites.tf).
+#
+# The `sub` is the exact GitHub OIDC claim the role trusts on main. The format
+# is per repo, not derivable from the name (akli-ui and paper-plane use the
+# ID-embedded one). Check with
+# `gh api repos/vandelay87/<repo>/actions/oidc/customization/sub`; never guess.
+resource "aws_iam_role" "personal_website_deploy" {
+  name        = "personal-website-deploy"
+  description = "GitHub Actions OIDC deploy role for personal-website"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -130,7 +33,7 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = each.value.sub
+          "token.actions.githubusercontent.com:sub" = "repo:vandelay87/personal-website:ref:refs/heads/main"
         }
       }
     }]
@@ -139,13 +42,28 @@ resource "aws_iam_role" "deploy" {
   tags = { Project = "akli-website" }
 }
 
-resource "aws_iam_role_policy" "deploy" {
-  for_each = local.deploy_role_policies
-
-  name = each.key
-  role = aws_iam_role.deploy[each.value.app].name
+# The site bucket, the site distribution and the SSR function's code.
+resource "aws_iam_role_policy" "personal_website_deploy" {
+  name = "deploy"
+  role = aws_iam_role.personal_website_deploy.name
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = each.value.statements
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:PutObject"]
+        Resource = [local.site_bucket_arn, "${local.site_bucket_arn}/*"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = "cloudfront:CreateInvalidation"
+        Resource = aws_cloudfront_distribution.site.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["lambda:GetFunction", "lambda:UpdateFunctionCode"]
+        Resource = aws_lambda_function.ssr.arn
+      },
+    ]
   })
 }
