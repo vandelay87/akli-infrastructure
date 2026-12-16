@@ -1,4 +1,4 @@
-# Import blocks for adopted resources. They only act on the first apply that
+# Import and moved blocks for adopted resources. They only act on the first apply that
 # finds a resource missing from state; ticket 14 (#320) removes this file after
 # the cutover. IDs are looked up by name, so no account-specific ID lands in
 # the repo.
@@ -48,9 +48,42 @@ import {
 }
 
 import {
-  for_each = local.deploy_roles
-  to       = aws_iam_role.deploy[each.key]
-  id       = each.value.name
+  to = aws_iam_role.personal_website_deploy
+  id = "personal-website-deploy"
+}
+
+# #311 adopted all five Deploy Roles in github_oidc.tf, keyed by app. Four now
+# live in the app-site module and personal-website's has its own address.
+# The App Sites' CDK-named inline policies give way to the module's `deploy`
+# policy, and CloudFormation deletes the old ones with their stacks.
+moved {
+  from = aws_iam_role.deploy["personal-website"]
+  to   = aws_iam_role.personal_website_deploy
+}
+
+moved {
+  from = aws_iam_role_policy.deploy["deploy"]
+  to   = aws_iam_role_policy.personal_website_deploy
+}
+
+moved {
+  from = aws_iam_role.deploy["pokedex"]
+  to   = module.app_site["pokedex"].aws_iam_role.deploy
+}
+
+moved {
+  from = aws_iam_role.deploy["sandbox"]
+  to   = module.app_site["sandbox"].aws_iam_role.deploy
+}
+
+moved {
+  from = aws_iam_role.deploy["storybook"]
+  to   = module.app_site["storybook"].aws_iam_role.deploy
+}
+
+moved {
+  from = aws_iam_role.deploy["plane"]
+  to   = module.app_site["plane"].aws_iam_role.deploy
 }
 
 # --- Site ---

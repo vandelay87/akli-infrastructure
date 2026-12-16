@@ -54,26 +54,3 @@ module "app_site" {
 
   tags = { Project = "akli-${each.key}" }
 }
-
-# #311 adopted the App Site Deploy Roles in github_oidc.tf; the module owns
-# them now. Their CDK-named inline policies give way to the module's `deploy`
-# policy, and CloudFormation deletes the old ones with their stacks.
-moved {
-  from = aws_iam_role.deploy["pokedex"]
-  to   = module.app_site["pokedex"].aws_iam_role.deploy
-}
-
-moved {
-  from = aws_iam_role.deploy["sandbox"]
-  to   = module.app_site["sandbox"].aws_iam_role.deploy
-}
-
-moved {
-  from = aws_iam_role.deploy["storybook"]
-  to   = module.app_site["storybook"].aws_iam_role.deploy
-}
-
-moved {
-  from = aws_iam_role.deploy["plane"]
-  to   = module.app_site["plane"].aws_iam_role.deploy
-}

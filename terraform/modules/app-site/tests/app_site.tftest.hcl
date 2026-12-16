@@ -45,9 +45,9 @@ run "missing_paths_fall_back_to_the_spa_index" {
   assert {
     condition = toset([
       for r in aws_cloudfront_distribution.this.custom_error_response :
-      "${r.error_code}:${r.response_code}:${r.response_page_path}"
-    ]) == toset(["403:200:/index.html", "404:200:/index.html"])
-    error_message = "403 and 404 must both serve /index.html with a 200."
+      "${r.error_code}:${r.response_code}:${r.response_page_path}:${r.error_caching_min_ttl}"
+    ]) == toset(["403:200:/index.html:300", "404:200:/index.html:300"])
+    error_message = "403 and 404 must both serve /index.html with a 200, cached for CloudFront's default 300 s."
   }
 }
 

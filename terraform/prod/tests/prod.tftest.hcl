@@ -28,7 +28,7 @@ override_resource {
 }
 
 override_resource {
-  target          = aws_iam_role.deploy
+  target          = aws_iam_role.personal_website_deploy
   override_during = plan
 }
 
@@ -269,7 +269,7 @@ override_resource {
 }
 
 override_resource {
-  target          = aws_iam_role_policy.deploy
+  target          = aws_iam_role_policy.personal_website_deploy
   override_during = plan
 }
 
@@ -357,7 +357,7 @@ run "deploy_roles_trust_only_their_repos_main_branch" {
   assert {
     condition = {
       for app, trust in merge(
-        { for app, role in aws_iam_role.deploy : app => role.assume_role_policy },
+        { personal-website = aws_iam_role.personal_website_deploy.assume_role_policy },
         { for app, site in module.app_site : app => site.deploy_role.assume_role_policy },
         ) : app => [
         for s in jsondecode(trust).Statement : {
@@ -389,7 +389,7 @@ run "deploy_roles_trust_only_their_repos_main_branch" {
 
   assert {
     condition = toset(concat(
-      [for role in aws_iam_role.deploy : role.name],
+      [aws_iam_role.personal_website_deploy.name],
       [for site in module.app_site : site.deploy_role.name],
       )) == toset([
       "personal-website-deploy", "pokedex-deploy", "sandbox-deploy", "storybook-deploy", "paper-plane-deploy",
@@ -405,10 +405,8 @@ run "each_deploy_role_reaches_only_its_own_bucket" {
   assert {
     condition = merge(
       {
-        for app, role in aws_iam_role.deploy : app => toset(flatten([
-          for p in aws_iam_role_policy.deploy : [
-            for s in jsondecode(p.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
-          ] if p.role == role.name
+        personal-website = toset(flatten([
+          for s in jsondecode(aws_iam_role_policy.personal_website_deploy.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
         ]))
       },
       {
@@ -433,12 +431,15 @@ run "only_personal_website_can_update_the_ssr_function" {
   command = plan
 
   assert {
-    condition = toset(flatten([
-      for p in aws_iam_role_policy.deploy : [
-        for s in jsondecode(p.policy).Statement : p.role if anytrue([for a in flatten([s.Action]) : startswith(a, "lambda:")])
-      ]
-    ])) == toset(["personal-website-deploy"])
-    error_message = "Only personal-website's Deploy Role may touch the SSR function."
+    condition     = strcontains(aws_iam_role_policy.personal_website_deploy.policy, "lambda:UpdateFunctionCode")
+    error_message = "personal-website's Deploy Role must be able to ship the SSR function's code."
+  }
+
+  assert {
+    condition = alltrue([
+      for site in module.app_site : !strcontains(site.deploy_role.policy, "lambda:")
+    ])
+    error_message = "No App Site's Deploy Role may touch the SSR function."
   }
 }
 
@@ -447,18 +448,14 @@ run "personal_website_reaches_only_the_site_distribution_and_ssr_function" {
 
   assert {
     condition = toset(flatten([
-      for p in aws_iam_role_policy.deploy : [
-        for s in jsondecode(p.policy).Statement : s.Resource if s.Action == "cloudfront:CreateInvalidation"
-      ] if p.role == "personal-website-deploy"
+      for s in jsondecode(aws_iam_role_policy.personal_website_deploy.policy).Statement : s.Resource if s.Action == "cloudfront:CreateInvalidation"
     ])) == toset(["arn:aws:cloudfront::123456789012:distribution/ESITE"])
     error_message = "personal-website's Deploy Role must invalidate the site distribution and nothing else."
   }
 
   assert {
     condition = toset(flatten([
-      for p in aws_iam_role_policy.deploy : [
-        for s in jsondecode(p.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "lambda:")])
-      ]
+      for s in jsondecode(aws_iam_role_policy.personal_website_deploy.policy).Statement : s.Resource if anytrue([for a in flatten([s.Action]) : startswith(a, "lambda:")])
     ])) == toset(["arn:aws:lambda:eu-west-2:123456789012:function:AkliInfrastructureStack-SsrFunctionD22C6F1E-4L5yOI8lhjIC"])
     error_message = "The Lambda grant must name the SSR function only."
   }
@@ -633,12 +630,6 @@ run "each_app_site_role_invalidates_only_its_own_distribution" {
     error_message = "Each App Site's Deploy Role must invalidate its own distribution and nothing else."
   }
 
-  assert {
-    condition = alltrue([
-      for site in module.app_site : !strcontains(site.deploy_role.policy, "lambda:")
-    ])
-    error_message = "No App Site's Deploy Role may touch the SSR function."
-  }
 }
 
 run "app_site_certificates_carry_their_apps_project_tag" {
