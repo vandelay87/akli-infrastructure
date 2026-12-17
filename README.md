@@ -98,19 +98,19 @@ Each app's dedicated distribution (`PokedexSiteStack`/`SandboxSiteStack`/`Storyb
 
 The Paper Plane API scores every submission by re-running the flight simulation from `@akli-dev/paper-plane`, pinned to an exact version in `package.json`. It accepts only submissions made under its own simulation version, and answers anything else with `409 version-mismatch` ("please reload").
 
-When the pin changes, `cdk deploy` rescores the leaderboard. The pinned version rides in the rescore Lambda's environment, so a new pin is a new function version, and a CDK Trigger invokes every new version once the table and the new leaderboard handler are live. The rescore flies every stored entry's design and throw again, rewrites its distance, silhouette and simulation version, and the `by-distance` index reorders the leaderboard from the new distances. Entries already flown under the pinned physics are left alone, so running it again is safe. Any other change to the rescore function's code also runs it, at the cost of one table scan.
+When the pin changes, `terraform apply` rescores the leaderboard. An `aws_lambda_invocation` in `terraform/prod/paper_plane.tf` is keyed on the pin, read from `package.json`, and on the hash of the rescore function's zip, so it invokes the rescore once whenever either changes, after the table and the new leaderboard handler are in place. The rescore flies every stored entry's design and throw again, rewrites its distance, silhouette and simulation version, and the `by-distance` index reorders the leaderboard from the new distances. Entries already flown under the pinned physics are left alone, so running it again is safe. Any other change to the rescore function's code also runs it, at the cost of one table scan, and so does the first apply.
 
 While the rescore runs, a submission that does not beat its player's stored entry rescores that entry first if it is still on older physics, so nobody's new best is judged against an old distance.
 
 Limits:
 
 - The rescore is one Lambda invocation, capped at 15 minutes. A leaderboard big enough to near the cap needs the work split up first.
-- If the rescore fails, the deploy fails and CloudFormation puts the old handler back. Entries it already reached keep their new distances, so the leaderboard is mixed until the next deploy, whose rescore puts it right. Fix the failure and deploy again.
+- There is no rollback. If the rescore fails, the apply fails, and the new handler stays live. Results stay correct, because the handler rescores an old-physics entry when it meets one, but entries the rescore didn't reach stay on old distances in the leaderboard until it finishes. Fix the failure and apply again: the invocation didn't complete, so the next apply runs it again and finishes the job.
 
 Release a physics change in this order:
 
 1. Publish the new core version from [paper-plane](https://github.com/vandelay87/paper-plane) (its Changesets release workflow).
-2. Bump the `@akli-dev/paper-plane` pin here and deploy. Rescoring runs during the deploy.
+2. Bump the `@akli-dev/paper-plane` pin here and apply. Rescoring runs during the apply.
 3. Deploy the game from paper-plane.
 
 Between steps 2 and 3, players on the old game get "please reload" when they submit. Their personal best stays saved in the browser and is submitted again on the next load.
