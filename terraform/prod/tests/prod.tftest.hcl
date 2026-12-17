@@ -1269,21 +1269,24 @@ run "api_sends_security_headers_on_every_behaviour" {
   }
 }
 
-run "api_caches_pokedex_reads_5_minutes_keyed_on_every_query_string" {
+run "api_caches_pokedex_reads_5_minutes_keyed_on_every_query_string_and_origin" {
   command = plan
 
+  # Origin is in the key because API Gateway adds CORS headers only when the
+  # request carries it; without it pokedex.akli.dev gets no
+  # Access-Control-Allow-Origin and the browser blocks every read.
   assert {
     condition = [for p in aws_cloudfront_cache_policy.api_pokedex.parameters_in_cache_key_and_forwarded_to_origin : {
       ttl     = [aws_cloudfront_cache_policy.api_pokedex.min_ttl, aws_cloudfront_cache_policy.api_pokedex.default_ttl, aws_cloudfront_cache_policy.api_pokedex.max_ttl]
-      headers = [for h in p.headers_config : h.header_behavior]
+      headers = flatten([for h in p.headers_config : [for i in h.headers : i.items]])
       queries = [for q in p.query_strings_config : q.query_string_behavior]
       cookies = [for c in p.cookies_config : c.cookie_behavior]
       }] == [{
       ttl     = [0, 300, 300]
-      headers = ["none"]
+      headers = ["Origin"]
       queries = ["all"]
       cookies = ["none"]
     }]
-    error_message = "Pokedex reads must be cached for at most 5 minutes, keyed on every query string and nothing else."
+    error_message = "Pokedex reads must be cached for at most 5 minutes, keyed on Origin and every query string only."
   }
 }

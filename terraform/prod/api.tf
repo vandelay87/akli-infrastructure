@@ -104,7 +104,10 @@ data "aws_secretsmanager_secret_version" "paper_plane_origin" {
 
 # --- Policies ---
 
-# Pokedex reads: 5 minutes, every query string in the key.
+# Pokedex reads: 5 minutes, every query string in the key. Origin is in the
+# key because API Gateway only adds CORS headers when Origin matches akli.dev
+# or pokedex.akli.dev, so a response cached for a request without it must not
+# reach the Pokedex app in the browser.
 resource "aws_cloudfront_cache_policy" "api_pokedex" {
   name        = "api-default-cache"
   default_ttl = 300
@@ -116,7 +119,10 @@ resource "aws_cloudfront_cache_policy" "api_pokedex" {
       cookie_behavior = "none"
     }
     headers_config {
-      header_behavior = "none"
+      header_behavior = "whitelist"
+      headers {
+        items = ["Origin"]
+      }
     }
     query_strings_config {
       query_string_behavior = "all"
