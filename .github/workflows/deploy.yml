@@ -1,16 +1,14 @@
-name: Deploy CDK Infrastructure
+name: CDK Diff
 
+# CDK no longer deploys (spec 0001, #318). The last deploy retained everything
+# Terraform adopts, and from here until the cutover deletes the stacks nothing
+# may run `cdk deploy`. PRs still get a diff, which should stay empty.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:  # Allows manual triggering from the GitHub Actions tab
 
 jobs:
-  # 1. Diff Job: Runs on PRs to show you what infrastructure changes will happen
   diff:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -54,57 +52,3 @@ jobs:
       - name: CDK Diff
         if: github.actor != 'dependabot[bot]'
         run: pnpm cdk diff --all
-
-  # 2. Deploy Job: Runs on Push to main to apply changes and clear cache
-  deploy:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        # version comes from the "packageManager" field in package.json
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: '.nvmrc'
-          cache: 'pnpm'
-          cache-dependency-path: '**/pnpm-lock.yaml'
-
-      - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          aws-access-key-id: ${{ secrets.CDK_AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.CDK_AWS_SECRET_ACCESS_KEY }}
-          aws-region: eu-west-2
-
-      - name: CDK Bootstrap
-        run: pnpm cdk bootstrap
-
-      - name: CDK Deploy
-        run: pnpm cdk deploy --all --require-approval never
-
-      - name: Refresh CloudFront Cache
-        run: |
-          # Fetch the Distribution ID from the CloudFormation Stack Outputs
-          DIST_ID=$(aws cloudformation describe-stacks \
-            --stack-name AkliInfrastructureStack \
-            --query 'Stacks[0].Outputs[?OutputKey==`DistributionId`].OutputValue' \
-            --output text)
-
-          # Create the invalidation to ensure the new site version is live
-          if [ -n "$DIST_ID" ] && [ "$DIST_ID" != "None" ]; then
-            echo "Invalidating CloudFront Distribution: $DIST_ID"
-            aws cloudfront create-invalidation \
-              --distribution-id "$DIST_ID" \
-              --paths "/*"
-          else
-            echo "Error: Could not find DistributionId in Stack outputs."
-            exit 1
-          fi

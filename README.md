@@ -74,20 +74,18 @@ CDK_DEFAULT_REGION=eu-west-2
 | `pnpm test` | Run Jest tests |
 | `pnpm lint` | Run ESLint across the project |
 | `pnpm cdk diff --all` | Preview infrastructure changes |
-| `pnpm cdk deploy --all` | Deploy all stacks |
 | `pnpm cdk synth` | Generate CloudFormation templates |
-| `pnpm cdk bootstrap` | Bootstrap CDK in the AWS account |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
 
 ## CI/CD
 
 GitHub Actions workflow on `.github/workflows/deploy.yml`:
 
-- **PRs to main:** runs `cdk diff` to preview changes
-- **Push to main:** bootstraps, deploys all stacks, then invalidates the CloudFront cache
+- **PRs to main:** runs `cdk diff`, which should stay empty
+- **Push to main:** nothing deploys. The CDK stacks are frozen until the cutover deletes them, so never run `cdk deploy`. Their last deploy retained everything Terraform adopts (#318). Terraform applies on `main` after the cutover
 
-One IAM user with credentials stored in Secrets Manager, for this repo's own CDK bootstrap/deploy:
-- `cdk-github-actions` — CDK bootstrap and deploy
+One IAM user with credentials stored in Secrets Manager, used by CI for `cdk diff` until the cutover deletes it:
+- `cdk-github-actions`
 
 A GitHub OIDC provider (`token.actions.githubusercontent.com`) and per-app IAM roles let `personal-website`, `pokedex`, `sand-box`, `akli-ui` (Storybook), and `paper-plane` deploy without long-lived static credentials — each role trusts only its own repo on `main` and can only touch its own S3 bucket:
 - `personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`, `paper-plane-deploy`
