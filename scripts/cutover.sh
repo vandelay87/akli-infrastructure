@@ -234,6 +234,7 @@ old_bucket_logical() {
 }
 # Stale prefixes in the old site bucket from before App Sites had their own.
 SITE_SYNC_EXCLUDES=(--exclude "apps/pokedex/*" --exclude "apps/sand-box/*")
+SITE_STALE_PREFIXES='^apps/(pokedex|sand-box)/'   # the same two, as a key regex
 
 # Consumers before producers: deleting a stack whose exports are still imported fails.
 STACKS_EDGE=(PokedexSiteStack SandboxSiteStack StorybookSiteStack PaperPlaneSiteStack ImagesStack ApiStack)
@@ -309,7 +310,7 @@ delete_stack() {
     bad "$name did not delete. CloudFormation says:"
     aws cloudformation describe-stack-events --stack-name "$name" --region "$region" \
       --query "StackEvents[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId,ResourceStatusReason]" \
-      --output text | head -n 10 | sed 's/^/      /'
+      --output text | sed -n '1,10s/^/      /p'
     confirm "Fix that in another terminal, then retry the delete?" || fail "Stopped: $name failed to delete."
   done
 }
@@ -324,6 +325,17 @@ delete_stacks() {
   smoke_gate "before deleting stacks"
   confirm "Delete these stacks now?" || fail "Stopped before deleting stacks."
   for name in "$@"; do delete_stack "$name" "$region"; done
+}
+
+# watch_deploy REPO RUN waits for the run and says whether it shipped.
+watch_deploy() {
+  local repo="$1" run="$2"
+  if gh run watch "$run" -R "$GH_OWNER/$repo" --exit-status --interval 10 >/dev/null 2>&1; then
+    ok "$repo deployed to $(new_bucket "$(repo_target "$repo")")"
+  else
+    bad "$repo's deploy failed: gh run view $run -R $GH_OWNER/$repo --log-failed"
+    return 1
+  fi
 }
 
 # Distributions take a few minutes to deploy a change. Wait for all of them.
@@ -477,9 +489,9 @@ ok "no workflow here runs cdk deploy"
 busy=0
 for repo in "${APP_REPOS[@]}"; do
   for status in in_progress queued; do
-    if [[ -n "$(gh run list -R "$GH_OWNER/$repo" --status "$status" --limit 1 --json databaseId --jq '.[].databaseId')" ]]; then
-      bad "$repo has a run $status"; busy=1
-    fi
+    ids=$(gh run list -R "$GH_OWNER/$repo" --status "$status" --limit 1 --json databaseId --jq '.[].databaseId') \
+      || fail "gh couldn't list $repo's runs."
+    if [[ -n "$ids" ]]; then bad "$repo has a run $status"; busy=1; fi
   done
 done
 (( busy )) && fail "Let the app repos' runs finish first."
@@ -496,14 +508,17 @@ for name in "${CDK_STACKS[@]}"; do
   stack_exists "$name" "$region" || continue
   found=$(aws cloudformation get-template --stack-name "$name" --region "$region" --query TemplateBody --output json \
     | jq -r 'if type == "string" then fromjson else . end | .Resources | to_entries[]
-        | select(.value.Type | test("^AWS::(S3::Bucket|DynamoDB::Table|Cognito::UserPool.*|CloudFront::Distribution|CertificateManager::Certificate|Route53::HostedZone|Route53::RecordSet|Lambda::Function)$"))
-        | select(.value.Type != "AWS::Lambda::Function" or (.key | startswith("SsrFunction")))
+        | select(
+            (.value.Type | test("^AWS::(S3::Bucket|DynamoDB::Table|Cognito::UserPool.*|CloudFront::Distribution|CertificateManager::Certificate|Route53::HostedZone|Route53::RecordSet|IAM::OIDCProvider|Lambda::Url)$"))
+            or (.value.Type == "AWS::Lambda::Function" and (.key | startswith("SsrFunction")))
+            or (.value.Type == "AWS::IAM::Role" and ((.value.Properties.RoleName // "") | endswith("-deploy")))
+            or (.value.Type == "AWS::SecretsManager::Secret" and ((.value.Properties.Name // "") | test("^(CDK_|cdk-)") | not)))
         | select(.value.DeletionPolicy != "Retain")
         | "\(.value.Type)  \(.key)"')
   [[ -n "$found" ]] && loose+="$name:"$'\n'"$(sed 's/^/    /' <<<"$found")"$'\n'
 done
 if [[ -z "$loose" ]]; then
-  ok "every bucket, table, user pool, distribution, certificate, zone, record and the SSR function is retained"
+  ok "every adopted resource and old bucket is retained"
 else
   warn "Not retained, so deleting their stack deletes them too:"
   printf '%s' "$loose" | sed 's/^/    /'
@@ -522,11 +537,18 @@ for key in site "${APPS[@]}"; do
   fi
   load "$var"
 done
+# first_key BUCKET PREFIX: one object key under PREFIX, for the image smoke tests.
+first_key() {
+  local key
+  key=$(aws s3api list-objects-v2 --bucket "$1" --prefix "$2" --max-items 1 --query 'Contents[0].Key' --output text)
+  [[ -n "$key" && "$key" != None ]] || fail "$1 has nothing under $2 to smoke-test with."
+  printf '%s' "$key"
+}
 if [[ -z "$(_existing SMOKE_RECIPE_KEY || true)" ]]; then
-  write_env SMOKE_RECIPE_KEY "$(aws s3api list-objects-v2 --bucket "akli-recipe-images-$ACCOUNT-$REGION" --prefix recipes/ --max-items 1 --query 'Contents[0].Key' --output text)"
+  write_env SMOKE_RECIPE_KEY "$(first_key "akli-recipe-images-$ACCOUNT-$REGION" recipes/)"
 fi
 if [[ -z "$(_existing SMOKE_BLOG_KEY || true)" ]]; then
-  write_env SMOKE_BLOG_KEY "$(aws s3api list-objects-v2 --bucket "$OLD_BUCKET_SITE" --prefix blog/ --max-items 1 --query 'Contents[0].Key' --output text)"
+  write_env SMOKE_BLOG_KEY "$(first_key "$OLD_BUCKET_SITE" blog/)"
 fi
 load SMOKE_RECIPE_KEY; load SMOKE_BLOG_KEY
 SSR_FUNCTION=$(sed -n 's/^ *ssr_function_name *= *"\(.*\)"/\1/p' "$TF_DIR/site.tf")
@@ -571,11 +593,15 @@ stage "Prepare: copy each old bucket into its new one"
 if ! already_done SYNC; then
   for key in site "${APPS[@]}"; do
     old=$(old_bucket "$key"); new=$(new_bucket "$key")
-    excludes=(); [[ "$key" == site ]] && excludes=("${SITE_SYNC_EXCLUDES[@]}")
     say "$old → $new"
-    aws s3 sync "s3://$old" "s3://$new" "${excludes[@]}" --only-show-errors
-    missing=$(LC_ALL=C comm -23 <(bucket_keys "$old" | grep -vE '^apps/(pokedex|sand-box)/' || true) <(bucket_keys "$new"))
-    [[ -z "$missing" ]] || { printf '%s\n' "$missing" | head -n 10 | sed 's/^/    missing: /'; fail "$new is missing objects from $old."; }
+    if [[ "$key" == site ]]; then
+      aws s3 sync "s3://$old" "s3://$new" "${SITE_SYNC_EXCLUDES[@]}" --only-show-errors
+      missing=$(LC_ALL=C comm -23 <(bucket_keys "$old" | { grep -vE "$SITE_STALE_PREFIXES" || true; }) <(bucket_keys "$new"))
+    else
+      aws s3 sync "s3://$old" "s3://$new" --only-show-errors
+      missing=$(LC_ALL=C comm -23 <(bucket_keys "$old") <(bucket_keys "$new"))
+    fi
+    [[ -z "$missing" ]] || { printf '%s\n' "$missing" | sed -n '1,10s/^/    missing: /p'; fail "$new is missing objects from $old."; }
     ok "$new holds every object ($(bucket_keys "$new" | wc -l | tr -d ' '))"
   done
   mark_done SYNC
@@ -629,8 +655,8 @@ if ! already_done APPLY; then
     "$STATE_DIR/plan.json"
   risky=$(jq -r '.resource_changes[] | select(.change.actions | index("delete")) | "\(.change.actions | join("/"))  \(.address)"' "$STATE_DIR/plan.json")
   if [[ -n "$risky" ]]; then
-    warn "These are deleted or replaced. None of them may be an adopted resource:"
     printf '%s\n' "$risky" | sed 's/^/    /'
+    fail "The take-over plan deletes or replaces something. Adopted resources must keep their identity."
   fi
   confirm "Page through the full plan first?" && { tf show -no-color cutover.tfplan | less; }
   smoke_gate "before Terraform takes over"
@@ -668,26 +694,36 @@ pause
 # ── 10 ────────────────────────────────────────────────────────────────────
 stage "Repoint the apps: one deploy each"
 if ! already_done REDEPLOY; then
-  say "None of the deploy workflows has a manual trigger, so this re-runs each repo's last"
-  say "successful deploy from main. A re-run reads variables afresh, so it ships to the new"
-  say "bucket, and the Deploy Roles can't reach the old ones, so a green run proves it."
+  say "None of the deploy workflows has a manual trigger. Where GitHub still allows it"
+  say "(runs under 30 days old), this re-runs the last successful deploy from main;"
+  say "otherwise it asks you to push or merge to main and waits for that deploy."
+  note "The Deploy Roles reach only the new buckets now, so a green run proves the new bucket."
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   for repo in "${APP_REPOS[@]}"; do
     wf=$(repo_workflow "$repo")
-    run=$(gh run list -R "$GH_OWNER/$repo" --workflow "$wf" --branch main --event push --status success \
-      --limit 1 --json databaseId --jq '.[0].databaseId')
-    [[ -n "$run" ]] || fail "$repo has no successful $wf run on main to re-run."
-    confirm "Re-run $repo's $wf (run $run)?" || { SKIPPED+=("Deploy $repo by hand"); continue; }
-    gh run rerun "$run" -R "$GH_OWNER/$repo"
-    for _ in $(seq 1 30); do
-      [[ "$(gh run view "$run" -R "$GH_OWNER/$repo" --json status --jq .status)" != completed ]] && break
-      sleep 2
-    done
-    if gh run watch "$run" -R "$GH_OWNER/$repo" --exit-status --interval 10 >/dev/null; then
-      ok "$repo deployed to $(new_bucket "$(repo_target "$repo")")"
-    else
-      bad "$repo's deploy failed: gh run view $run -R $GH_OWNER/$repo --log-failed"
-      confirm "Carry on anyway?" || fail "Stopped at $repo's deploy."
+    printf '\n'; say "${BOLD}$repo${RESET} ($wf)"
+    last=$(gh run list -R "$GH_OWNER/$repo" --workflow "$wf" --branch main --event push --status success \
+      --limit 1 --json databaseId,createdAt --jq '.[0] | "\(.databaseId) \((now - (.createdAt | fromdateiso8601)) / 86400 | floor)"')
+    run=${last%% *}; age=${last##* }
+    if [[ -n "$run" && "$age" -lt 29 ]] && confirm "Re-run its last deploy (run $run, $age days old)?" \
+      && gh run rerun "$run" -R "$GH_OWNER/$repo" >/dev/null 2>&1; then
+      for _ in $(seq 1 30); do
+        [[ "$(gh run view "$run" -R "$GH_OWNER/$repo" --json status --jq .status)" != completed ]] && break
+        sleep 2
+      done
+      watch_deploy "$repo" "$run" && continue
     fi
+    step "Push or merge anything to main in $GH_OWNER/$repo to trigger a fresh deploy."
+    pause "Press Enter once it's pushed."
+    new_run=""
+    for _ in $(seq 1 60); do
+      new_run=$(gh run list -R "$GH_OWNER/$repo" --workflow "$wf" --branch main --event push --limit 1 \
+        --json databaseId,createdAt --jq ".[0] | select(.createdAt > \"$since\") | .databaseId")
+      [[ -n "$new_run" ]] && break
+      sleep 10
+    done
+    [[ -n "$new_run" ]] || fail "No new $wf run in $repo after 10 minutes."
+    watch_deploy "$repo" "$new_run" || { confirm "Carry on anyway?" || fail "Stopped at $repo's deploy."; }
   done
   mark_done REDEPLOY
 fi
@@ -770,24 +806,26 @@ pause
 # ── 16 ────────────────────────────────────────────────────────────────────
 stage "Delete CDK: log groups, SSM parameters and GitHub secrets"
 if ! already_done LEFTOVERS; then
+  smoke_gate "before deleting the leftovers"
+  cdk_names="^/aws/lambda/($(IFS='|'; echo "${CDK_STACKS[*]}"))-"
   orphans=()
   for region in "$REGION" "$CERT_REGION"; do
     while read -r group; do
-      [[ -z "$group" ]] && continue
+      [[ "$group" =~ $cdk_names ]] || continue
       aws lambda get-function --function-name "${group#/aws/lambda/}" --region "$region" >/dev/null 2>&1 \
         || orphans+=("$region $group")
     done < <(aws logs describe-log-groups --region "$region" --log-group-name-prefix /aws/lambda/ \
       --query 'logGroups[].logGroupName' --output text | tr '\t' '\n')
   done
   if (( ${#orphans[@]} )); then
-    say "Log groups whose function no longer exists:"
+    say "Log groups of deleted CDK functions:"
     for o in "${orphans[@]}"; do step "${o#* }  (${o%% *})"; done
     if confirm "Delete these log groups?"; then
       for o in "${orphans[@]}"; do aws logs delete-log-group --region "${o%% *}" --log-group-name "${o#* }"; done
       ok "deleted ${#orphans[@]} log group(s)"
     fi
   else
-    ok "no orphaned log groups"
+    ok "no CDK log groups left"
   fi
 
   params=()
@@ -836,19 +874,21 @@ pause
 stage "Prove it"
 say "terraform plan must show no changes…"
 tf init -input=false -backend-config="bucket=akli-terraform-state-$ACCOUNT" >/dev/null
-set +e; tf plan -input=false -detailed-exitcode -lock=true >"$STATE_DIR/final-plan.txt" 2>&1; rc=$?; set -e
+unproven=()
+set +e; tf plan -input=false -no-color -detailed-exitcode >"$STATE_DIR/final-plan.txt" 2>&1; rc=$?; set -e
 case $rc in
   0) ok "terraform plan: no changes" ;;
-  2) bad "terraform plan wants changes:"; grep -E '^\s+[#~+-]' "$STATE_DIR/final-plan.txt" | head -n 30 | sed 's/^/    /'
-     SKIPPED+=("Make terraform plan empty (see $STATE_DIR/final-plan.txt)") ;;
-  *) bad "terraform plan failed: see $STATE_DIR/final-plan.txt"; SKIPPED+=("Get terraform plan running") ;;
+  2) bad "terraform plan wants changes:"
+     grep -E '^[[:space:]]+# ' "$STATE_DIR/final-plan.txt" | sed -n '1,30s/^/    /p' || true
+     unproven+=("terraform plan isn't empty (see $STATE_DIR/final-plan.txt)") ;;
+  *) bad "terraform plan failed: see $STATE_DIR/final-plan.txt"; unproven+=("terraform plan failed") ;;
 esac
 
 left=()
 for region in "$REGION" "$CERT_REGION"; do
   for name in "${CDK_STACKS[@]}" CDKToolkit; do stack_exists "$name" "$region" && left+=("$name ($region)"); done
 done
-if (( ${#left[@]} )); then bad "CDK stacks remain: ${left[*]}"; SKIPPED+=("Delete the stacks: ${left[*]}")
+if (( ${#left[@]} )); then bad "CDK stacks remain: ${left[*]}"; unproven+=("CDK stacks remain: ${left[*]}")
 else ok "no CDK stack remains in $REGION or $CERT_REGION"; fi
 
 say "Resources still tagged with a CloudFormation stack name:"
@@ -860,6 +900,10 @@ done
 note "Adopted resources keep the tag as a historical label (spec table). Anything else is a leftover."
 confirm "Is everything listed an adopted resource?" || SKIPPED+=("Clean up the leftover CDK-tagged resources above")
 smoke_gate "at the end"
+if (( ${#unproven[@]} )); then
+  for u in "${unproven[@]}"; do bad "$u"; done
+  fail "Not proven yet. Fix the above and re-run: finished stages can be skipped."
+fi
 note "Next: tick #319's boxes, then #320 removes CDK from the repo and drops imports.tf."
 
 finish
