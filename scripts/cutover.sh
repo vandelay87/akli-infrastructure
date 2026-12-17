@@ -543,15 +543,19 @@ done
 # first_key BUCKET PREFIX: one object key under PREFIX, for the image smoke tests.
 first_key() {
   local key
-  key=$(aws s3api list-objects-v2 --bucket "$1" --prefix "$2" --max-items 1 --query 'Contents[0].Key' --output text)
-  [[ -n "$key" && "$key" != None ]] || fail "$1 has nothing under $2 to smoke-test with."
+  # JSON, not text: with --max-items, text output adds a pagination-token line.
+  key=$(aws s3api list-objects-v2 --bucket "$1" --prefix "$2" --max-items 1 --query 'Contents[0].Key' --output json | jq -r '. // empty')
+  [[ -n "$key" && "$key" != *$'\n'* ]] || fail "$1 has nothing under $2 to smoke-test with."
   printf '%s' "$key"
 }
+# A fail inside $(first_key …) only leaves the subshell, so stop here too.
 if [[ -z "$(_existing SMOKE_RECIPE_KEY || true)" ]]; then
-  write_env SMOKE_RECIPE_KEY "$(first_key "akli-recipe-images-$ACCOUNT-$REGION" recipes/)"
+  key=$(first_key "akli-recipe-images-$ACCOUNT-$REGION" recipes/) || exit 1
+  write_env SMOKE_RECIPE_KEY "$key"
 fi
 if [[ -z "$(_existing SMOKE_BLOG_KEY || true)" ]]; then
-  write_env SMOKE_BLOG_KEY "$(first_key "$OLD_BUCKET_SITE" blog/)"
+  key=$(first_key "$OLD_BUCKET_SITE" blog/) || exit 1
+  write_env SMOKE_BLOG_KEY "$key"
 fi
 load SMOKE_RECIPE_KEY; load SMOKE_BLOG_KEY
 SSR_FUNCTION=$(sed -n 's/^ *ssr_function_name *= *"\(.*\)"/\1/p' "$TF_DIR/site.tf")
