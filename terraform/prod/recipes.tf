@@ -198,6 +198,14 @@ resource "aws_s3_bucket_policy" "recipe_images" {
 
 # --- Functions ---
 
+# All three read and write the same table and bucket.
+locals {
+  recipes_environment = {
+    TABLE_NAME        = aws_dynamodb_table.recipes.name
+    IMAGE_BUCKET_NAME = aws_s3_bucket.recipe_images.id
+  }
+}
+
 module "recipes_handler" {
   source = "../modules/lambda-function"
 
@@ -205,10 +213,7 @@ module "recipes_handler" {
   description = "Recipes API: list, read, draft, edit, publish and delete recipes"
   filename    = "${path.module}/../../functions/dist/recipe-handler.zip"
 
-  environment = {
-    TABLE_NAME        = aws_dynamodb_table.recipes.name
-    IMAGE_BUCKET_NAME = aws_s3_bucket.recipe_images.id
-  }
+  environment = local.recipes_environment
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -249,10 +254,7 @@ module "recipes_image_handler" {
   description = "Recipes API: presigned upload URLs for recipe images"
   filename    = "${path.module}/../../functions/dist/recipe-image-handler.zip"
 
-  environment = {
-    TABLE_NAME        = aws_dynamodb_table.recipes.name
-    IMAGE_BUCKET_NAME = aws_s3_bucket.recipe_images.id
-  }
+  environment = local.recipes_environment
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -284,10 +286,7 @@ module "recipes_image_resizer" {
   memory_size = 512
   timeout     = 30
 
-  environment = {
-    TABLE_NAME        = aws_dynamodb_table.recipes.name
-    IMAGE_BUCKET_NAME = aws_s3_bucket.recipe_images.id
-  }
+  environment = local.recipes_environment
 
   policy = jsonencode({
     Version = "2012-10-17"

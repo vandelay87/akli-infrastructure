@@ -389,8 +389,9 @@ override_resource {
   override_during = plan
 }
 
-# Recipes and images.akli.dev: the adopted table, bucket, distribution and
-# records, and the new resources the distribution references.
+# Recipes and images.akli.dev: the adopted table, bucket (and its
+# configuration), distribution and records, plus the new resources the
+# distribution and the bucket notification reference.
 override_resource {
   target          = aws_dynamodb_table.recipes
   override_during = plan
