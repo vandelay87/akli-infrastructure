@@ -11,7 +11,7 @@ import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager'
 import { Provider } from 'aws-cdk-lib/custom-resources'
 import type { Construct } from 'constructs'
-import { applyStackTags, throttleDefaultStage } from './utils'
+import { applyStackTags, retain, throttleDefaultStage } from './utils'
 
 export class AuthStack extends Stack {
   public readonly httpApi: HttpApi
@@ -61,15 +61,19 @@ export class AuthStack extends Stack {
     this.userPoolClientId = userPoolClient.ref
 
     // Cognito Groups
-    new cognito.CfnUserPoolGroup(this, 'AdminGroup', {
+    const adminGroup = new cognito.CfnUserPoolGroup(this, 'AdminGroup', {
       userPoolId: userPool.userPoolId,
       groupName: 'admin',
     })
 
-    new cognito.CfnUserPoolGroup(this, 'ContributorGroup', {
+    const contributorGroup = new cognito.CfnUserPoolGroup(this, 'ContributorGroup', {
       userPoolId: userPool.userPoolId,
       groupName: 'contributor',
     })
+
+    // Adopted by Terraform with the pool (spec 0001), so the cutover's stack
+    // delete leaves them.
+    retain(userPoolClient, adminGroup, contributorGroup)
 
     // Seed Admin Custom Resource
     const adminSecretName = 'akli/auth/admin-credentials'

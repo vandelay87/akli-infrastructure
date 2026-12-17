@@ -7,6 +7,8 @@ import {
   bucketPolicyStatements,
   cfnDistribution,
   distributionConfig,
+  expectNoAutoDeleteObjects,
+  expectRetained,
   findResourceEntryByLogicalIdPrefix,
   findStatementByAction,
   isWildcardAllow,
@@ -111,6 +113,40 @@ describe('AkliInfrastructureStack', () => {
     ({ stack, template } = createTestStack())
   })
 
+  // Spec 0001: the CDK stacks are deleted at the Terraform cutover. Whatever
+  // Terraform adopted, and the old buckets it copies from, must survive that.
+  describe('Retained when the stack is deleted', () => {
+    it.each([
+      ['every S3 bucket', 'AWS::S3::Bucket'],
+      ['the site distribution', 'AWS::CloudFront::Distribution'],
+      ['the akli.dev and www records', 'AWS::Route53::RecordSet'],
+      ['the GitHub OIDC provider', 'AWS::IAM::OIDCProvider'],
+      ['the SSR function', 'AWS::Lambda::Function', 'SsrFunction'],
+      ['the SSR Function URL', 'AWS::Lambda::Url'],
+    ])('retains %s', (_name, type, idPrefix = '') => {
+      expectRetained(template, type, idPrefix)
+    })
+
+    it.each(['PersonalWebsiteDeployRole', 'PokedexDeployRole', 'SandboxDeployRole', 'StorybookDeployRole', 'PaperPlaneDeployRole'])(
+      'retains %s',
+      (idPrefix) => {
+        expectRetained(template, 'AWS::IAM::Role', idPrefix)
+      },
+    )
+
+    it('lets no bucket be emptied by CDK auto-delete', () => {
+      expectNoAutoDeleteObjects(template)
+    })
+
+    it('still deletes what the spec removes outright: the CDK user and its secrets', () => {
+      for (const type of ['AWS::IAM::User', 'AWS::IAM::AccessKey', 'AWS::SecretsManager::Secret']) {
+        for (const r of Object.values(template.findResources(type)) as CfnResource[]) {
+          expect(r.DeletionPolicy).not.toBe('Retain')
+        }
+      }
+    })
+  })
+
   describe('SSR Lambda function', () => {
     it('creates a Lambda function with Node.js 20 runtime', () => {
       template.hasResourceProperties('AWS::Lambda::Function', {
@@ -157,7 +193,7 @@ describe('AkliInfrastructureStack', () => {
     })
 
     describe.each(dedicatedBuckets)('$app bucket', ({ idPrefix }) => {
-      it('is hardened the same way as SiteBucket: BLOCK_ALL, SSE-S3, DESTROY + autoDeleteObjects', () => {
+      it('is hardened the same way as SiteBucket: BLOCK_ALL and SSE-S3', () => {
         const bucket = findResourceByLogicalIdPrefix(template, 'AWS::S3::Bucket', idPrefix)
 
         expect(bucket.Properties.PublicAccessBlockConfiguration).toEqual({
@@ -172,16 +208,6 @@ describe('AkliInfrastructureStack', () => {
             { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
           ],
         })
-
-        // RemovalPolicy.DESTROY
-        expect(bucket.DeletionPolicy).toBe('Delete')
-        expect(bucket.UpdateReplacePolicy).toBe('Delete')
-
-        // autoDeleteObjects: true is implemented via this marker tag plus a
-        // Custom::S3AutoDeleteObjects resource wired up by the CDK framework.
-        expect(bucket.Properties.Tags).toEqual(
-          expect.arrayContaining([{ Key: 'aws-cdk:auto-delete-objects', Value: 'true' }]),
-        )
       })
 
       it('enforces SSL by denying non-HTTPS requests in its bucket policy', () => {

@@ -1,5 +1,5 @@
 import * as path from 'path'
-import type { StackProps } from 'aws-cdk-lib'
+import type { CfnResource, StackProps } from 'aws-cdk-lib'
 import { Duration, RemovalPolicy, Stack } from 'aws-cdk-lib'
 import { CorsHttpMethod, HttpApi } from 'aws-cdk-lib/aws-apigatewayv2'
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2'
@@ -10,7 +10,7 @@ import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import * as s3 from 'aws-cdk-lib/aws-s3'
 import * as s3n from 'aws-cdk-lib/aws-s3-notifications'
 import type { Construct } from 'constructs'
-import { applyStackTags, DEFAULT_API_THROTTLE, throttleDefaultStage } from './utils'
+import { applyStackTags, DEFAULT_API_THROTTLE, retain, throttleDefaultStage } from './utils'
 
 interface RecipeStackProps extends StackProps {
   userPoolId: string
@@ -189,6 +189,14 @@ export class RecipeStack extends Stack {
       s3.EventType.OBJECT_CREATED,
       new s3n.LambdaDestination(imageResizer),
       { prefix: 'uploads/' },
+    )
+
+    // Terraform adopts the bucket's policy and notifications (spec 0001).
+    // Deleting either with the stack would strip them from the bucket, and
+    // deleting the notifications custom resource clears every notification.
+    retain(
+      imageBucket.policy!,
+      imageBucket.node.findChild('Notifications').node.defaultChild as CfnResource,
     )
 
     // JWT Authoriser — IdentitySource must be an array for CFN early validation

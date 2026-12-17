@@ -121,3 +121,33 @@ export function sourceArnCondition(statement: CfnPolicyStatement): 'StringEquals
 export function crossStackCloudFrontStatements(statements: CfnPolicyStatement[]): CfnPolicyStatement[] {
   return statements.filter((s) => isCloudFrontServicePrincipal(s) && sourceArnCondition(s) === 'StringLike')
 }
+
+/**
+ * Every resource of `type` (optionally narrowed by logical ID prefix) keeps
+ * `Retain` for both deletion and replacement, so deleting the CDK stack at the
+ * Terraform cutover leaves it in place. Fails if nothing matches.
+ */
+export function expectRetained(template: Template, type: string, idPrefix = ''): void {
+  const resources = Object.entries(template.toJSON().Resources as Record<string, CfnResource>).filter(
+    ([logicalId, r]) => r.Type === type && logicalId.startsWith(idPrefix),
+  )
+  expect(resources.length).toBeGreaterThan(0)
+  for (const [logicalId, r] of resources) {
+    expect({ logicalId, DeletionPolicy: r.DeletionPolicy, UpdateReplacePolicy: r.UpdateReplacePolicy }).toEqual({
+      logicalId,
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
+    })
+  }
+}
+
+/** No bucket in the template can be emptied by CDK's auto-delete custom resource. */
+export function expectNoAutoDeleteObjects(template: Template): void {
+  template.resourceCountIs('Custom::S3AutoDeleteObjects', 0)
+  const buckets = Object.values(template.findResources('AWS::S3::Bucket')) as CfnResource[]
+  for (const bucket of buckets) {
+    expect(bucket.Properties?.Tags ?? []).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ Key: 'aws-cdk:auto-delete-objects' })]),
+    )
+  }
+}

@@ -10,6 +10,7 @@ import {
   cfnDistribution,
   crossStackCloudFrontStatements,
   distributionConfig,
+  expectRetained,
   findResourceEntryByLogicalIdPrefix,
   isCloudFrontServicePrincipal,
   isWildcardAllow,
@@ -515,6 +516,19 @@ describe('ImagesStack', () => {
           Match.objectLike({ Key: 'ManagedBy', Value: 'cdk' }),
         ]),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts the distribution and its DNS before the
+  // cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it('retains the distribution', () => {
+      expectRetained(harness.imagesTemplate, 'AWS::CloudFront::Distribution')
+    })
+
+    it('retains its DNS records', () => {
+      harness.imagesTemplate.resourceCountIs('AWS::Route53::RecordSet', 2)
+      expectRetained(harness.imagesTemplate, 'AWS::Route53::RecordSet')
     })
   })
 })

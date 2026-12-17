@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { RecipeStack } from '../lib/recipe-stack'
+import { expectRetained } from './cdk-test-helpers'
 
 function createTestStack(): Template {
   const app = new cdk.App()
@@ -601,6 +602,20 @@ describe('RecipeStack', () => {
           Match.objectLike({ Key: 'ManagedBy', Value: 'cdk' }),
         ]),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts these before the cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it.each([
+      ['the recipes table', 'AWS::DynamoDB::Table'],
+      ['the recipe-images bucket', 'AWS::S3::Bucket'],
+      ['its bucket policy', 'AWS::S3::BucketPolicy'],
+      // Deleting this custom resource clears the bucket's notifications,
+      // which by then are Terraform's.
+      ['its event notifications', 'Custom::S3BucketNotifications'],
+    ])('retains %s', (_name, type) => {
+      expectRetained(template, type)
     })
   })
 })

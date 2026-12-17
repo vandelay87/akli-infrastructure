@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { PokedexStack } from '../lib/pokedex-stack'
+import { expectRetained } from './cdk-test-helpers'
 
 function createTestStack(): Template {
   const app = new cdk.App()
@@ -235,6 +236,13 @@ describe('PokedexStack', () => {
           Match.objectLike({ Key: 'ManagedBy', Value: 'cdk' }),
         ]),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts these before the cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it('retains the pokedex-pokemon table', () => {
+      expectRetained(template, 'AWS::DynamoDB::Table')
     })
   })
 })

@@ -7,7 +7,7 @@ import * as route53 from 'aws-cdk-lib/aws-route53'
 import * as targets from 'aws-cdk-lib/aws-route53-targets'
 import type { Construct } from 'constructs'
 import { createCachePolicy, createSecurityHeadersPolicy } from './cdn-policies'
-import { applyStackTags } from './utils'
+import { applyStackTags, retain } from './utils'
 
 const API_DOMAIN_NAME = 'api.akli.dev'
 
@@ -218,11 +218,14 @@ export class ApiStack extends Stack {
     })
 
     // Route 53 A record: api.akli.dev → CloudFront distribution
-    new route53.ARecord(this, 'ApiAliasRecord', {
+    const apiRecord = new route53.ARecord(this, 'ApiAliasRecord', {
       zone: hostedZone,
       recordName: 'api',
       target: route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution)),
     })
+
+    // Adopted by Terraform (spec 0001), so the cutover's stack delete leaves them.
+    retain(distribution, apiRecord)
 
     new CfnOutput(this, 'ApiDistributionId', {
       value: distribution.distributionId,

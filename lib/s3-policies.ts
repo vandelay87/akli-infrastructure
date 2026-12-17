@@ -8,8 +8,10 @@ import type { Construct } from 'constructs'
 export function createHardenedAppBucket(scope: Construct, id: string): s3.Bucket {
   return new s3.Bucket(scope, id, {
     blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-    removalPolicy: RemovalPolicy.DESTROY,
-    autoDeleteObjects: true,
+    // Retained, and never emptied by CDK's auto-delete custom resource: the
+    // cutover copies these into Terraform's new buckets, then deletes them by
+    // hand (spec 0001).
+    removalPolicy: RemovalPolicy.RETAIN,
     encryption: s3.BucketEncryption.S3_MANAGED,
     enforceSSL: true,
   })

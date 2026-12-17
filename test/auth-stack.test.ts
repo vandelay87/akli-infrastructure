@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { AuthStack } from '../lib/auth-stack'
+import { expectRetained } from './cdk-test-helpers'
 
 function createTestStack(): Template {
   const app = new cdk.App()
@@ -431,6 +432,17 @@ describe('AuthStack', () => {
       template.hasResourceProperties('AWS::Cognito::UserPool', {
         UserPoolTags: Match.objectLike({ ManagedBy: 'cdk' }),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts these before the cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it.each([
+      ['the user pool', 'AWS::Cognito::UserPool'],
+      ['the user pool client', 'AWS::Cognito::UserPoolClient'],
+      ['the admin and contributor groups', 'AWS::Cognito::UserPoolGroup'],
+    ])('retains %s', (_name, type) => {
+      expectRetained(template, type)
     })
   })
 })

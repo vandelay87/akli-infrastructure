@@ -11,6 +11,7 @@ import {
   cfnDistribution,
   crossStackCloudFrontStatements,
   distributionConfig,
+  expectRetained,
   findResourceEntryByLogicalIdPrefix,
   findStatementByAction,
   isCloudFrontServicePrincipal,
@@ -398,6 +399,19 @@ describe.each(CASES)('AppSiteStack ($appName)', (testCase) => {
           Match.objectLike({ Key: 'ManagedBy', Value: 'cdk' }),
         ]),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts the distribution and its records before the
+  // cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it('retains the distribution', () => {
+      expectRetained(harness.siteTemplate, 'AWS::CloudFront::Distribution')
+    })
+
+    it('retains the A and AAAA records', () => {
+      harness.siteTemplate.resourceCountIs('AWS::Route53::RecordSet', 2)
+      expectRetained(harness.siteTemplate, 'AWS::Route53::RecordSet')
     })
   })
 })

@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { CertificateStack } from '../lib/certificate-stack'
+import { expectRetained } from './cdk-test-helpers'
 
 const SITE_DOMAIN = 'akli.dev'
 const SUBDOMAIN_CERT_DOMAINS = [
@@ -88,6 +89,19 @@ describe('CertificateStack', () => {
       template.hasResourceProperties('AWS::Route53::HostedZone', {
         Name: 'akli.dev.',
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts the zone and every certificate before the
+  // cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it('retains the hosted zone', () => {
+      expectRetained(template, 'AWS::Route53::HostedZone')
+    })
+
+    it('retains every certificate', () => {
+      template.resourceCountIs('AWS::CertificateManager::Certificate', ALL_CERT_DOMAINS.length)
+      expectRetained(template, 'AWS::CertificateManager::Certificate')
     })
   })
 })
