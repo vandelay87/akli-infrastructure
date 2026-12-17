@@ -149,3 +149,44 @@ import {
   to = module.app_site[each.value.app].aws_route53_record.this[each.value.type]
   id = "${data.aws_route53_zone.akli_dev.zone_id}_${each.value.app}.${local.domain}_${each.value.type}"
 }
+
+# --- Pokedex ---
+
+import {
+  to = aws_dynamodb_table.pokedex_pokemon
+  id = "pokedex-pokemon"
+}
+
+# --- Auth ---
+
+data "aws_cognito_user_pools" "auth" {
+  name = "akli-auth-user-pool"
+}
+
+data "aws_cognito_user_pool_clients" "auth" {
+  user_pool_id = one(data.aws_cognito_user_pools.auth.ids)
+}
+
+locals {
+  auth_user_pool_id = one(data.aws_cognito_user_pools.auth.ids)
+  auth_client_id = one([
+    for i, name in data.aws_cognito_user_pool_clients.auth.client_names :
+    data.aws_cognito_user_pool_clients.auth.client_ids[i] if name == "akli-auth-client"
+  ])
+}
+
+import {
+  to = aws_cognito_user_pool.auth
+  id = local.auth_user_pool_id
+}
+
+import {
+  to = aws_cognito_user_pool_client.auth
+  id = "${local.auth_user_pool_id}/${local.auth_client_id}"
+}
+
+import {
+  for_each = toset(["admin", "contributor"])
+  to       = aws_cognito_user_group.auth[each.key]
+  id       = "${local.auth_user_pool_id}/${each.key}"
+}

@@ -25,6 +25,9 @@ terraform init -backend-config="bucket=akli-terraform-state-$(aws sts get-caller
 terraform plan
 ```
 
+- **`pokedex.tf`**: the `pokedex-pokemon` table is adopted. The `pokedex-handler` function (read-only on the table) and the `pokedex-api` HTTP API (20 req/s, burst 40) are created.
+- **`auth.tf`**: the `akli-auth-user-pool` user pool, the `akli-auth-client` client and the `admin` and `contributor` groups are adopted; `imports.tf` finds the pool and client IDs by name. The `auth-handler` and `auth-admin-handler` functions (90-day logs), the `auth-api` HTTP API (5 req/s, burst 10) with a JWT authoriser on every route but login, refresh and confirm-new-password, and three alarms (failed logins and each function's errors) are created. The client states its 1-hour ID token, which CDK left to Cognito's default.
+
 ## Tests
 
 The root's own suites in `tests/` check the wiring, such as each Deploy Role reaching only its own bucket. Mock providers can't import, so they override every adopted resource:

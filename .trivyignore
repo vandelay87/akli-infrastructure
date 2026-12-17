@@ -31,3 +31,11 @@ AWS-0017
 # Lambda X-Ray tracing off. Each function is one handler with no fan-out, so
 # traces add cost without showing anything the logs don't.
 AWS-0066
+
+# DynamoDB point-in-time recovery off. The adopted tables run without it today,
+# and turning it on adds cost per GB.
+AWS-0024
+
+# DynamoDB encrypted with the AWS-owned key, not a CMK. Nothing in the tables
+# needs key-level access control, and a CMK adds cost per request.
+AWS-0025

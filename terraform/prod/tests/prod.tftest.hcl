@@ -3,6 +3,17 @@ mock_provider "aws" {
     target = data.aws_caller_identity.current
     values = { account_id = "123456789012" }
   }
+
+  # imports.tf looks the adopted user pool and client up by name.
+  override_data {
+    target = data.aws_cognito_user_pools.auth
+    values = { ids = ["eu-west-2_example"] }
+  }
+
+  override_data {
+    target = data.aws_cognito_user_pool_clients.auth
+    values = { client_ids = ["exampleclientid"], client_names = ["akli-auth-client"] }
+  }
 }
 
 mock_provider "aws" {
@@ -349,6 +360,34 @@ override_resource {
   }
 }
 
+# Pokedex and Auth: the adopted table, user pool, client and groups.
+override_resource {
+  target          = aws_dynamodb_table.pokedex_pokemon
+  override_during = plan
+  values          = { arn = "arn:aws:dynamodb:eu-west-2:123456789012:table/pokedex-pokemon" }
+}
+
+override_resource {
+  target          = aws_cognito_user_pool.auth
+  override_during = plan
+  values = {
+    id       = "eu-west-2_example"
+    arn      = "arn:aws:cognito-idp:eu-west-2:123456789012:userpool/eu-west-2_example"
+    endpoint = "cognito-idp.eu-west-2.amazonaws.com/eu-west-2_example"
+  }
+}
+
+override_resource {
+  target          = aws_cognito_user_pool_client.auth
+  override_during = plan
+  values          = { id = "exampleclientid" }
+}
+
+override_resource {
+  target          = aws_cognito_user_group.auth
+  override_during = plan
+}
+
 run "deploy_roles_trust_only_their_repos_main_branch" {
   command = plan
 
@@ -648,5 +687,71 @@ run "each_certificate_carries_its_services_project_tag" {
       plane     = "akli-plane"
     }
     error_message = "Each certificate must carry its service's Project tag: akli-website, akli-api, akli-images or akli-<app>."
+  }
+}
+
+run "pokedex_api_is_throttled_at_20_per_second_with_burst_40" {
+  command = plan
+
+  assert {
+    condition     = module.pokedex_api.throttle == { rate_limit = 20, burst_limit = 40 }
+    error_message = "The Pokedex API's default stage must be throttled at 20 req/s with burst 40."
+  }
+}
+
+run "auth_api_is_throttled_at_5_per_second_with_burst_10" {
+  command = plan
+
+  # Lower than the other APIs: login is open, so a low ceiling also slows
+  # password guessing.
+  assert {
+    condition     = module.auth_api.throttle == { rate_limit = 5, burst_limit = 10 }
+    error_message = "The Auth API's default stage must be throttled at 5 req/s with burst 10."
+  }
+}
+
+run "only_login_refresh_and_confirm_are_open_on_the_auth_api" {
+  command = plan
+
+  assert {
+    condition = module.auth_api.route_authorization == {
+      "POST /auth/login"                = "NONE"
+      "POST /auth/refresh"              = "NONE"
+      "POST /auth/confirm-new-password" = "NONE"
+      "POST /auth/change-password"      = "JWT"
+      "GET /auth/users"                 = "JWT"
+      "POST /auth/users"                = "JWT"
+      "DELETE /auth/users/{userId}"     = "JWT"
+    }
+    error_message = "Login, refresh and confirm-new-password must stay open, and every other Auth route must require the JWT."
+  }
+}
+
+run "auth_jwt_authoriser_trusts_the_adopted_user_pool_and_client" {
+  command = plan
+
+  assert {
+    condition = module.auth_api.jwt_authorizer == {
+      issuer   = "https://cognito-idp.eu-west-2.amazonaws.com/eu-west-2_example"
+      audience = toset(["exampleclientid"])
+    }
+    error_message = "The Auth API's JWT authoriser must trust tokens from the adopted user pool, issued to the adopted client."
+  }
+}
+
+run "auth_functions_keep_logs_90_days_and_pokedex_30" {
+  command = plan
+
+  assert {
+    condition = {
+      auth-handler       = module.auth_handler.log_retention_days
+      auth-admin-handler = module.auth_admin_handler.log_retention_days
+      pokedex-handler    = module.pokedex_handler.log_retention_days
+      } == {
+      auth-handler       = 90
+      auth-admin-handler = 90
+      pokedex-handler    = 30
+    }
+    error_message = "Auth's two functions must keep logs 90 days and the Pokedex handler 30."
   }
 }
