@@ -274,3 +274,16 @@ import {
   to = aws_secretsmanager_secret.paper_plane_origin
   id = data.aws_secretsmanager_secret.paper_plane_origin.arn
 }
+
+# --- api.akli.dev ---
+
+import {
+  to = aws_cloudfront_distribution.api
+  id = "E3PUJ2Z5J4DTD1"
+}
+
+# CDK made the A record only.
+import {
+  to = aws_route53_record.api
+  id = "${data.aws_route53_zone.akli_dev.zone_id}_${local.api_hostname}_A"
+}
