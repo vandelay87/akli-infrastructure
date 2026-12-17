@@ -186,7 +186,7 @@ import {
 }
 
 import {
-  for_each = toset(["admin", "contributor"])
+  for_each = local.auth_groups
   to       = aws_cognito_user_group.auth[each.key]
   id       = "${local.auth_user_pool_id}/${each.key}"
 }

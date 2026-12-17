@@ -10,23 +10,21 @@ The `aws` provider defaults to `eu-west-2`. The `aws.us_east_1` alias carries th
 
 ## Adopted resources
 
-Resources that hold data or are referenced from outside this repo are imported, not recreated. Their `import` blocks live in `imports.tf`, which looks the zone and certificate IDs up by name rather than committing them. The file goes once the cutover is done.
+Resources that hold data or are referenced from outside this repo are imported, not recreated. Their `import` blocks live in `imports.tf`, which looks the zone, certificate, user pool and client IDs up by name rather than committing them. The file goes once the cutover is done.
 
 - **`dns.tf`**: the `akli.dev` hosted zone. Each service's records live beside the service.
 - **`certificates.tf`**: the seven us-east-1 certificates (site with `www`, api, images, pokedex, sandbox, storybook, plane) and their DNS validation records, keyed by hostname. Each carries the `Project` tag of the service it serves. The App Site entries come from `app_sites.tf`, so a new App Site gets its certificate from its map entry.
 - **`github_oidc.tf`**: the GitHub OIDC provider and personal-website's Deploy Role. The role trusts one exact `sub` claim, carried over from CDK character for character, and reaches the new site bucket, the site distribution and the SSR function through one `deploy` policy.
 - **`app_sites.tf`**: pokedex, sandbox, storybook and plane through the `app-site` module, one map entry each (ADR [0003](../../docs/adr/0003-each-app-gets-its-own-subdomain-bucket-and-deploy-role.md)). Each gets a new `akli-<app>-<account>` bucket; its distribution, A/AAAA records and Deploy Role are adopted. The roles moved here from `github_oidc.tf` with `moved` blocks, and each now reaches only its new bucket and distribution through one `deploy` policy, so the CDK-named inline policies go with their stacks. Storybook sends `X-Frame-Options: SAMEORIGIN`; the rest send `DENY`. Every App Site resource, certificate included, carries `Project = akli-<app>`.
 - **`site.tf`**: akli.dev and www (ADR [0002](../../docs/adr/0002-ssr-on-a-streaming-function-url-with-s3-failover.md)). The new `akli-site-<account>` bucket is created; the site distribution, the SSR function, its Function URL and log group, and the A records are adopted. Terraform owns the SSR function's configuration (Node 24, arm64, a new `site-ssr` role) and ignores its code, which personal-website ships. The function's name stays CDK's generated one, because personal-website deploys to it by name.
-
+- **`pokedex.tf`**: the `pokedex-pokemon` table is adopted. The `pokedex-handler` function (read-only on the table) and the `pokedex-api` HTTP API (20 req/s, burst 40) are created.
+- **`auth.tf`**: the `akli-auth-user-pool` user pool, the `akli-auth-client` client and the `admin` and `contributor` groups are adopted; `imports.tf` finds the pool and client IDs by name. The `auth-handler` and `auth-admin-handler` functions (90-day logs), the `auth-api` HTTP API (5 req/s, burst 10) with a JWT authoriser on every route but login, refresh and confirm-new-password, and three alarms (failed logins and each function's errors) are created. The client states its 1-hour ID token, which CDK left to Cognito's default.
 State lives in the bucket created by [`bootstrap`](../bootstrap), under `prod/terraform.tfstate`. Keep it under `prod/`, because the plan role can write only `prod/*.tflock`. The bucket name contains the account ID, so `terraform init` passes it in:
 
 ```sh
 terraform init -backend-config="bucket=akli-terraform-state-$(aws sts get-caller-identity --query Account --output text)"
 terraform plan
 ```
-
-- **`pokedex.tf`**: the `pokedex-pokemon` table is adopted. The `pokedex-handler` function (read-only on the table) and the `pokedex-api` HTTP API (20 req/s, burst 40) are created.
-- **`auth.tf`**: the `akli-auth-user-pool` user pool, the `akli-auth-client` client and the `admin` and `contributor` groups are adopted; `imports.tf` finds the pool and client IDs by name. The `auth-handler` and `auth-admin-handler` functions (90-day logs), the `auth-api` HTTP API (5 req/s, burst 10) with a JWT authoriser on every route but login, refresh and confirm-new-password, and three alarms (failed logins and each function's errors) are created. The client states its 1-hour ID token, which CDK left to Cognito's default.
 
 ## Tests
 

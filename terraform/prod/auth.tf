@@ -4,7 +4,8 @@
 # signs up, an admin invites them.
 
 locals {
-  auth_tags = { Project = "auth" }
+  auth_tags   = { Project = "auth" }
+  auth_groups = toset(["admin", "contributor"])
 }
 
 # --- Adopted: users, passwords, the client ID in frontends, group membership ---
@@ -85,7 +86,7 @@ resource "aws_cognito_user_pool_client" "auth" {
 }
 
 resource "aws_cognito_user_group" "auth" {
-  for_each = toset(["admin", "contributor"])
+  for_each = local.auth_groups
 
   name         = each.key
   user_pool_id = aws_cognito_user_pool.auth.id
@@ -214,7 +215,7 @@ resource "aws_cloudwatch_metric_alarm" "auth_failed_logins" {
   tags = local.auth_tags
 }
 
-resource "aws_cloudwatch_metric_alarm" "auth_handler_errors" {
+resource "aws_cloudwatch_metric_alarm" "auth_function_errors" {
   for_each = {
     auth-handler-errors       = module.auth_handler.function_name
     auth-admin-handler-errors = module.auth_admin_handler.function_name
