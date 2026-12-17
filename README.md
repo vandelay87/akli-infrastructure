@@ -82,7 +82,7 @@ CDK_DEFAULT_REGION=eu-west-2
 GitHub Actions workflow on `.github/workflows/deploy.yml`:
 
 - **PRs to main:** runs `cdk diff`, which should stay empty
-- **Push to main:** nothing deploys. The CDK stacks are frozen: their last deploy retained every resource Terraform adopts (#318), and nobody may run `cdk deploy` until the cutover deletes them. Terraform applies on `main` once the cutover is done
+- **Push to main:** nothing deploys. The CDK stacks are frozen until the cutover deletes them, so never run `cdk deploy`. Their last deploy retained everything Terraform adopts (#318). Terraform applies on `main` after the cutover
 
 One IAM user with credentials stored in Secrets Manager, used by CI for `cdk diff` until the cutover deletes it:
 - `cdk-github-actions`

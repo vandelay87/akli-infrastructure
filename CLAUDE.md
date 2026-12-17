@@ -37,11 +37,12 @@ Cross-region references are enabled so the main stack can consume the certificat
 - All resources are tagged (Owner, CostCenter, Project, Environment, ManagedBy)
 - IAM credentials are stored in Secrets Manager, never hardcoded
 - Every HTTP API's default stage is throttled with `throttleDefaultStage` (`lib/utils.ts`), which also caps direct execute-api calls
-- Use `--all` flag when running `cdk diff` (multi-stack app). Never run `cdk deploy`: the CDK stacks are frozen until the Terraform cutover deletes them (spec 0001)
+- Use `--all` flag when running `cdk diff` (multi-stack app)
+- Never run `cdk deploy`. The CDK stacks are frozen until the Terraform cutover deletes them (spec 0001)
 
 ## Deployment
 
-- PRs run `cdk diff` to preview changes
+- PRs run `cdk diff`, which should stay empty
 - PRs also run the Terraform workflow (`.github/workflows/terraform.yml`): pnpm build, test and lint, then `terraform fmt`, `validate`, `tflint` (`.tflint.hcl`), `trivy config` (accepted findings in `.trivyignore`, each with a reason) and `terraform test` across `terraform/`, then a `terraform/prod` plan through the `akli-infrastructure-plan` role, posted as one PR comment that is updated on each push. Dependabot PRs skip the plan
 - Nothing deploys on push to `main`. The CDK deploy job was removed after its last deploy (#318), and the Terraform apply on `main` lands with the cutover
 - One IAM user, `cdk-github-actions`, with its credentials in Secrets Manager. CI now uses it only for `cdk diff`, and the cutover deletes it
