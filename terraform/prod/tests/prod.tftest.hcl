@@ -310,6 +310,7 @@ override_resource {
   target          = aws_acm_certificate.this["images"]
   override_during = plan
   values = {
+    arn = "arn:aws:acm:us-east-1:123456789012:certificate/images"
     domain_validation_options = [
       { domain_name = "images.akli.dev", resource_record_name = "_images.images.akli.dev.", resource_record_type = "CNAME", resource_record_value = "_images.acm-validations.aws." },
     ]
@@ -386,6 +387,110 @@ override_resource {
 override_resource {
   target          = aws_cognito_user_group.auth
   override_during = plan
+}
+
+# Recipes and images.akli.dev: the adopted table, bucket, distribution and
+# records, and the new resources the distribution references.
+override_resource {
+  target          = aws_dynamodb_table.recipes
+  override_during = plan
+  values          = { arn = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes" }
+}
+
+override_resource {
+  target          = aws_s3_bucket.recipe_images
+  override_during = plan
+  values = {
+    id                          = "akli-recipe-images-123456789012-eu-west-2"
+    arn                         = "arn:aws:s3:::akli-recipe-images-123456789012-eu-west-2"
+    bucket_regional_domain_name = "akli-recipe-images-123456789012-eu-west-2.s3.eu-west-2.amazonaws.com"
+  }
+}
+
+override_resource {
+  target          = aws_s3_bucket_public_access_block.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_s3_bucket_ownership_controls.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_s3_bucket_server_side_encryption_configuration.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_s3_bucket_lifecycle_configuration.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_s3_bucket_cors_configuration.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_s3_bucket_policy.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_s3_bucket_notification.recipe_images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_cloudfront_distribution.images
+  override_during = plan
+  values = {
+    arn            = "arn:aws:cloudfront::123456789012:distribution/EIMAGES"
+    domain_name    = "dimages.cloudfront.net"
+    hosted_zone_id = "Z2FDTNDATAQYW2"
+  }
+}
+
+override_resource {
+  target          = module.recipes_image_resizer.aws_lambda_function.this
+  override_during = plan
+  values          = { arn = "arn:aws:lambda:eu-west-2:123456789012:function:recipes-image-resizer" }
+}
+
+override_resource {
+  target          = aws_route53_record.images
+  override_during = plan
+}
+
+override_resource {
+  target          = aws_cloudfront_origin_access_control.images_recipe_images
+  override_during = plan
+  values          = { id = "OAC-IMAGES-RECIPES" }
+}
+
+override_resource {
+  target          = aws_cloudfront_origin_access_control.images_site
+  override_during = plan
+  values          = { id = "OAC-IMAGES-SITE" }
+}
+
+override_resource {
+  target          = aws_cloudfront_function.images_default_deny
+  override_during = plan
+  values          = { arn = "arn:aws:cloudfront::123456789012:function/images-default-deny" }
+}
+
+override_resource {
+  target          = aws_cloudfront_cache_policy.images_distribution
+  override_during = plan
+  values          = { id = "CACHE-IMAGES-HOST" }
+}
+
+override_resource {
+  target          = aws_cloudfront_response_headers_policy.images
+  override_during = plan
+  values          = { id = "HEADERS-IMAGES" }
 }
 
 run "deploy_roles_trust_only_their_repos_main_branch" {
@@ -753,5 +858,162 @@ run "auth_functions_keep_logs_90_days_and_pokedex_30" {
       pokedex-handler    = 30
     }
     error_message = "Auth's two functions must keep logs 90 days and the Pokedex handler 30."
+  }
+}
+
+# --- Recipes ---
+
+run "recipes_api_is_throttled_at_20_per_second_with_burst_40" {
+  command = plan
+
+  assert {
+    condition     = module.recipes_api.throttle == { rate_limit = 20, burst_limit = 40 }
+    error_message = "The Recipes API's default stage must be throttled at 20 req/s with burst 40."
+  }
+}
+
+run "only_the_public_recipe_reads_are_open" {
+  command = plan
+
+  assert {
+    condition = module.recipes_api.route_authorization == {
+      "GET /recipes"                    = "NONE"
+      "GET /recipes/{slug}"             = "NONE"
+      "GET /recipes/tags"               = "NONE"
+      "GET /me/recipes"                 = "JWT"
+      "GET /recipes/admin"              = "JWT"
+      "GET /recipes/admin/{id}"         = "JWT"
+      "POST /recipes/drafts"            = "JWT"
+      "PATCH /recipes/{id}"             = "JWT"
+      "PATCH /recipes/{id}/publish"     = "JWT"
+      "PATCH /recipes/{id}/unpublish"   = "JWT"
+      "DELETE /recipes/{id}"            = "JWT"
+      "POST /recipes/images/upload-url" = "JWT"
+    }
+    error_message = "Listing, reading by slug and tags must stay open, and every other Recipes route must require the JWT."
+  }
+
+  assert {
+    condition = module.recipes_api.jwt_authorizer == {
+      issuer   = "https://cognito-idp.eu-west-2.amazonaws.com/eu-west-2_example"
+      audience = toset(["exampleclientid"])
+    }
+    error_message = "The Recipes API's JWT authoriser must trust tokens from the adopted user pool, issued to the adopted client."
+  }
+}
+
+run "uploads_trigger_the_resizer" {
+  command = plan
+
+  assert {
+    condition = [for f in aws_s3_bucket_notification.recipe_images.lambda_function : {
+      function = f.lambda_function_arn
+      events   = f.events
+      prefix   = f.filter_prefix
+      }] == [{
+      function = "arn:aws:lambda:eu-west-2:123456789012:function:recipes-image-resizer"
+      events   = toset(["s3:ObjectCreated:*"])
+      prefix   = "uploads/"
+    }]
+    error_message = "Every new object under uploads/ in the recipe-images bucket, and nothing else, must invoke the resizer."
+  }
+}
+
+# --- images.akli.dev ---
+
+run "images_serves_recipes_and_blog_and_denies_the_rest" {
+  command = plan
+
+  assert {
+    condition = {
+      for b in aws_cloudfront_distribution.images.ordered_cache_behavior : b.path_pattern => one([
+        for o in aws_cloudfront_distribution.images.origin : "${o.domain_name}:${o.origin_access_control_id}" if o.origin_id == b.target_origin_id
+      ])
+      } == {
+      "recipes/*" = "akli-recipe-images-123456789012-eu-west-2.s3.eu-west-2.amazonaws.com:OAC-IMAGES-RECIPES"
+      "blog/*"    = "akli-site-123456789012.s3.eu-west-2.amazonaws.com:OAC-IMAGES-SITE"
+      "errors/*"  = "akli-recipe-images-123456789012-eu-west-2.s3.eu-west-2.amazonaws.com:OAC-IMAGES-RECIPES"
+    }
+    error_message = "recipes/* and errors/* must come from the recipe-images bucket and blog/* from the new site bucket, each through an OAC."
+  }
+
+  assert {
+    condition = [for b in aws_cloudfront_distribution.images.default_cache_behavior : [
+      for f in b.function_association : "${f.event_type}:${f.function_arn}"
+    ]] == [["viewer-request:arn:aws:cloudfront::123456789012:function/images-default-deny"]]
+    error_message = "Every other path must be answered by the default-deny function before any origin is asked."
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudfront_function.images_default_deny.code, "statusCode: 404")
+    error_message = "The default-deny function must answer 404."
+  }
+
+  assert {
+    condition = toset(concat(
+      [for b in aws_cloudfront_distribution.images.default_cache_behavior : b.response_headers_policy_id],
+      [for b in aws_cloudfront_distribution.images.ordered_cache_behavior : b.response_headers_policy_id],
+    )) == toset(["HEADERS-IMAGES"])
+    error_message = "Every images.akli.dev behaviour must carry the security headers."
+  }
+}
+
+run "images_turns_origin_403s_into_its_404_page" {
+  command = plan
+
+  assert {
+    condition = [for e in aws_cloudfront_distribution.images.custom_error_response : {
+      error = e.error_code, response = tostring(e.response_code), page = e.response_page_path, ttl = e.error_caching_min_ttl
+      }] == [{
+      error = 403, response = "404", page = "/errors/404.html", ttl = 60
+    }]
+    error_message = "A 403 from an origin must become a 404 with /errors/404.html, cached for 60 s."
+  }
+
+  assert {
+    condition = (
+      aws_s3_object.images_not_found.bucket == "akli-recipe-images-123456789012-eu-west-2" &&
+      aws_s3_object.images_not_found.key == "errors/404.html" &&
+      aws_s3_object.images_not_found.content_type == "text/html"
+    )
+    error_message = "The 404 page must be deployed as HTML to errors/404.html in the recipe-images bucket, which errors/* serves."
+  }
+
+  # ListBucket would turn a missing key into a 404 from S3, which skips the
+  # error page.
+  assert {
+    condition = alltrue([
+      for policy in [aws_s3_bucket_policy.recipe_images.policy, aws_s3_bucket_policy.site.policy] : alltrue([
+        for s in jsondecode(policy).Statement : s.Action == "s3:GetObject"
+        if s.Effect == "Allow" && try(s.Condition.StringEquals["AWS:SourceArn"], "") == "arn:aws:cloudfront::123456789012:distribution/EIMAGES"
+      ])
+    ])
+    error_message = "images.akli.dev may only GetObject, so a missing image stays a 403 it can turn into its 404."
+  }
+}
+
+run "images_reads_only_recipe_images_and_the_site_blog" {
+  command = plan
+
+  assert {
+    condition = {
+      for name, policy in { recipe_images = aws_s3_bucket_policy.recipe_images.policy, site = aws_s3_bucket_policy.site.policy } :
+      name => flatten([
+        for s in jsondecode(policy).Statement : s.Resource
+        if s.Effect == "Allow" && try(s.Condition.StringEquals["AWS:SourceArn"], "") == "arn:aws:cloudfront::123456789012:distribution/EIMAGES"
+      ])
+      } == {
+      recipe_images = ["arn:aws:s3:::akli-recipe-images-123456789012-eu-west-2/*"]
+      site          = ["arn:aws:s3:::akli-site-123456789012/blog/*"]
+    }
+    error_message = "images.akli.dev must read the whole recipe-images bucket and only blog/* from the site bucket."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_s3_bucket_policy.recipe_images.policy).Statement :
+      s.Effect == "Deny" && s.Condition == { Bool = { "aws:SecureTransport" = "false" } }
+    ])
+    error_message = "The recipe-images bucket policy must deny requests that don't use TLS."
   }
 }

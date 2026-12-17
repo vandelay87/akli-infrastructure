@@ -17,7 +17,9 @@ AWS-0089
 AWS-0010
 
 # Site and App Site buckets unversioned. Each app's CI rebuilds its bucket from
-# git on every deploy, so git is the history. The state bucket is versioned.
+# git on every deploy, so git is the history. The adopted recipe-images bucket
+# runs unversioned today, and versioning it is out of scope for the migration.
+# The state bucket is versioned.
 AWS-0090
 
 # HTTP API stages without access logs. The functions log every request, and
@@ -32,8 +34,8 @@ AWS-0017
 # traces add cost without showing anything the logs don't.
 AWS-0066
 
-# DynamoDB point-in-time recovery off. The adopted tables run without it today,
-# and turning it on adds cost per GB.
+# DynamoDB point-in-time recovery off. The adopted tables other than `recipes`
+# run without it today, and turning it on adds cost per GB.
 AWS-0024
 
 # DynamoDB encrypted with the AWS-owned key, not a CMK. Nothing in the tables
