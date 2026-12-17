@@ -567,7 +567,7 @@ override_resource {
 }
 
 override_resource {
-  target          = aws_cloudfront_cache_policy.api_default
+  target          = aws_cloudfront_cache_policy.api_pokedex
   override_during = plan
   values          = { id = "CACHE-API-DEFAULT" }
 }
@@ -1266,5 +1266,24 @@ run "api_sends_security_headers_on_every_behaviour" {
       [for b in aws_cloudfront_distribution.api.ordered_cache_behavior : b.response_headers_policy_id],
     )) == toset(["HEADERS-API"])
     error_message = "Every api.akli.dev behaviour must carry the security headers."
+  }
+}
+
+run "api_caches_pokedex_reads_5_minutes_keyed_on_every_query_string" {
+  command = plan
+
+  assert {
+    condition = [for p in aws_cloudfront_cache_policy.api_pokedex.parameters_in_cache_key_and_forwarded_to_origin : {
+      ttl     = [aws_cloudfront_cache_policy.api_pokedex.min_ttl, aws_cloudfront_cache_policy.api_pokedex.default_ttl, aws_cloudfront_cache_policy.api_pokedex.max_ttl]
+      headers = [for h in p.headers_config : h.header_behavior]
+      queries = [for q in p.query_strings_config : q.query_string_behavior]
+      cookies = [for c in p.cookies_config : c.cookie_behavior]
+      }] == [{
+      ttl     = [0, 300, 300]
+      headers = ["none"]
+      queries = ["all"]
+      cookies = ["none"]
+    }]
+    error_message = "Pokedex reads must be cached for at most 5 minutes, keyed on every query string and nothing else."
   }
 }

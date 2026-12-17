@@ -9,8 +9,7 @@ locals {
 
   api_hostname = "api.${local.domain}"
 
-  # Origin IDs by API. `api_endpoint` is https://<id>.execute-api...; CloudFront
-  # wants the bare host.
+  # Each API's endpoint, keyed by its origin ID.
   api_origins = {
     pokedex     = module.pokedex_api.api_endpoint
     auth        = module.auth_api.api_endpoint
@@ -23,14 +22,14 @@ locals {
   # needs to be its own. The same ID in every account.
   all_viewer_except_host_header_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
 
-  all_methods = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+  api_all_methods = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
 
   # In CloudFront's order: the first pattern that matches wins.
   api_behaviours = [
     {
       path                     = "/pokedex/*"
       origin                   = "pokedex"
-      cache_policy_id          = aws_cloudfront_cache_policy.api_default.id
+      cache_policy_id          = aws_cloudfront_cache_policy.api_pokedex.id
       origin_request_policy_id = aws_cloudfront_origin_request_policy.api_query_strings.id
       allowed_methods          = ["GET", "HEAD"]
     },
@@ -39,14 +38,14 @@ locals {
       origin                   = "auth"
       cache_policy_id          = local.caching_disabled_policy_id
       origin_request_policy_id = local.all_viewer_except_host_header_policy_id
-      allowed_methods          = local.all_methods
+      allowed_methods          = local.api_all_methods
     },
     {
       path                     = "/me/*"
       origin                   = "recipes"
       cache_policy_id          = local.caching_disabled_policy_id
       origin_request_policy_id = local.all_viewer_except_host_header_policy_id
-      allowed_methods          = local.all_methods
+      allowed_methods          = local.api_all_methods
     },
     # GET /recipes/admin and /recipes/admin/{id} need a login, so they are
     # never cached. Before /recipes/*, which would otherwise match them first
@@ -56,7 +55,7 @@ locals {
       origin                   = "recipes"
       cache_policy_id          = local.caching_disabled_policy_id
       origin_request_policy_id = local.all_viewer_except_host_header_policy_id
-      allowed_methods          = local.all_methods
+      allowed_methods          = local.api_all_methods
     },
     # Public reads (list, tags, one recipe by slug) come from the edge cache.
     # Writes share these paths: CloudFront never caches them, and the origin
@@ -66,14 +65,14 @@ locals {
       origin                   = "recipes"
       cache_policy_id          = aws_cloudfront_cache_policy.api_recipes_read.id
       origin_request_policy_id = local.all_viewer_except_host_header_policy_id
-      allowed_methods          = local.all_methods
+      allowed_methods          = local.api_all_methods
     },
     {
       path                     = "/recipes/*"
       origin                   = "recipes"
       cache_policy_id          = aws_cloudfront_cache_policy.api_recipes_read.id
       origin_request_policy_id = local.all_viewer_except_host_header_policy_id
-      allowed_methods          = local.all_methods
+      allowed_methods          = local.api_all_methods
     },
     # The top list only (not /paper-plane/entries/*). Before /paper-plane/*,
     # which would otherwise match it first.
@@ -91,7 +90,7 @@ locals {
       origin                   = "paper-plane"
       cache_policy_id          = local.caching_disabled_policy_id
       origin_request_policy_id = local.all_viewer_except_host_header_policy_id
-      allowed_methods          = local.all_methods
+      allowed_methods          = local.api_all_methods
     },
   ]
 }
@@ -106,7 +105,7 @@ data "aws_secretsmanager_secret_version" "paper_plane_origin" {
 # --- Policies ---
 
 # Pokedex reads: 5 minutes, every query string in the key.
-resource "aws_cloudfront_cache_policy" "api_default" {
+resource "aws_cloudfront_cache_policy" "api_pokedex" {
   name        = "api-default-cache"
   default_ttl = 300
   max_ttl     = 300
@@ -240,7 +239,8 @@ resource "aws_cloudfront_distribution" "api" {
     for_each = local.api_origins
 
     content {
-      origin_id   = origin.key
+      origin_id = origin.key
+      # `api_endpoint` is https://<id>.execute-api...; CloudFront wants the bare host.
       domain_name = trimprefix(origin.value, "https://")
 
       custom_origin_config {
