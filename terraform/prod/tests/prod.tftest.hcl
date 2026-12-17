@@ -494,6 +494,25 @@ override_resource {
   values          = { id = "HEADERS-IMAGES" }
 }
 
+# Paper Plane: the adopted tables and secret.
+override_resource {
+  target          = aws_dynamodb_table.paper_plane_entries
+  override_during = plan
+  values          = { arn = "arn:aws:dynamodb:eu-west-2:123456789012:table/paper-plane-entries" }
+}
+
+override_resource {
+  target          = aws_dynamodb_table.paper_plane_rate_limits
+  override_during = plan
+  values          = { arn = "arn:aws:dynamodb:eu-west-2:123456789012:table/paper-plane-rate-limits" }
+}
+
+override_resource {
+  target          = aws_secretsmanager_secret.paper_plane_origin
+  override_during = plan
+  values          = { arn = "arn:aws:secretsmanager:eu-west-2:123456789012:secret:paper-plane/origin-verify-AbCdEf" }
+}
+
 run "deploy_roles_trust_only_their_repos_main_branch" {
   command = plan
 
@@ -1016,5 +1035,35 @@ run "images_reads_only_recipe_images_and_the_site_blog" {
       s.Effect == "Deny" && s.Condition == { Bool = { "aws:SecureTransport" = "false" } }
     ])
     error_message = "The recipe-images bucket policy must deny requests that don't use TLS."
+  }
+}
+
+# --- Paper Plane ---
+
+run "paper_plane_api_is_throttled_at_20_per_second_with_burst_40" {
+  command = plan
+
+  assert {
+    condition     = module.paper_plane_api.throttle == { rate_limit = 20, burst_limit = 40 }
+    error_message = "The Paper Plane API's default stage must be throttled at 20 req/s with burst 40, shared by reads and writes."
+  }
+}
+
+run "rescore_runs_only_when_the_core_pin_or_rescore_code_changes" {
+  command = plan
+
+  # Any other trigger would rescan the whole table for nothing; a missing one
+  # would leave the leaderboard on old physics after a release.
+  assert {
+    condition = aws_lambda_invocation.paper_plane_rescore.triggers == tomap({
+      core_version = jsondecode(file("../../package.json")).dependencies["@akli-dev/paper-plane"]
+      rescore_zip  = filebase64sha256("../../functions/dist/paper-plane-rescore.zip")
+    })
+    error_message = "The rescore must run on apply exactly when the @akli-dev/paper-plane pin in package.json or the rescore zip changes."
+  }
+
+  assert {
+    condition     = aws_lambda_invocation.paper_plane_rescore.function_name == "paper-plane-rescore"
+    error_message = "Apply must invoke the rescore function."
   }
 }

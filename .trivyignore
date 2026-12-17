@@ -41,3 +41,8 @@ AWS-0024
 # DynamoDB encrypted with the AWS-owned key, not a CMK. Nothing in the tables
 # needs key-level access control, and a CMK adds cost per request.
 AWS-0025
+
+# Secrets Manager secret on the AWS-managed key, not a CMK. The adopted Paper
+# Plane origin secret runs on it today, and its value is only an origin check,
+# not a credential worth key-level access control.
+AWS-0098

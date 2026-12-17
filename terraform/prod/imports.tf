@@ -252,3 +252,25 @@ import {
   to       = aws_route53_record.images[each.key]
   id       = "${data.aws_route53_zone.akli_dev.zone_id}_${local.images_hostname}_${each.key}"
 }
+
+# --- Paper Plane ---
+
+import {
+  to = aws_dynamodb_table.paper_plane_entries
+  id = "paper-plane-entries"
+}
+
+import {
+  to = aws_dynamodb_table.paper_plane_rate_limits
+  id = "paper-plane-rate-limits"
+}
+
+# Imported by ARN, whose suffix Secrets Manager generated.
+data "aws_secretsmanager_secret" "paper_plane_origin" {
+  name = "paper-plane/origin-verify"
+}
+
+import {
+  to = aws_secretsmanager_secret.paper_plane_origin
+  id = data.aws_secretsmanager_secret.paper_plane_origin.arn
+}
