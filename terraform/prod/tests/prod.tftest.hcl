@@ -300,6 +300,7 @@ override_resource {
   target          = aws_acm_certificate.this["api"]
   override_during = plan
   values = {
+    arn = "arn:aws:acm:us-east-1:123456789012:certificate/api"
     domain_validation_options = [
       { domain_name = "api.akli.dev", resource_record_name = "_api.api.akli.dev.", resource_record_type = "CNAME", resource_record_value = "_api.acm-validations.aws." },
     ]
@@ -511,6 +512,93 @@ override_resource {
   target          = aws_secretsmanager_secret.paper_plane_origin
   override_during = plan
   values          = { arn = "arn:aws:secretsmanager:eu-west-2:123456789012:secret:paper-plane/origin-verify-AbCdEf" }
+}
+
+# api.akli.dev: the adopted distribution and A record, the four HTTP APIs it
+# routes to, the policies it creates and the origin secret's value.
+override_resource {
+  target          = aws_cloudfront_distribution.api
+  override_during = plan
+  values = {
+    domain_name    = "dapi.cloudfront.net"
+    hosted_zone_id = "Z2FDTNDATAQYW2"
+  }
+}
+
+override_resource {
+  target          = aws_route53_record.api
+  override_during = plan
+}
+
+override_resource {
+  target          = module.pokedex_api.aws_apigatewayv2_api.this
+  override_during = plan
+  values = {
+    api_endpoint  = "https://pokedex.execute-api.eu-west-2.amazonaws.com"
+    execution_arn = "arn:aws:execute-api:eu-west-2:123456789012:pokedex"
+  }
+}
+
+override_resource {
+  target          = module.auth_api.aws_apigatewayv2_api.this
+  override_during = plan
+  values = {
+    api_endpoint  = "https://auth.execute-api.eu-west-2.amazonaws.com"
+    execution_arn = "arn:aws:execute-api:eu-west-2:123456789012:auth"
+  }
+}
+
+override_resource {
+  target          = module.recipes_api.aws_apigatewayv2_api.this
+  override_during = plan
+  values = {
+    api_endpoint  = "https://recipes.execute-api.eu-west-2.amazonaws.com"
+    execution_arn = "arn:aws:execute-api:eu-west-2:123456789012:recipes"
+  }
+}
+
+override_resource {
+  target          = module.paper_plane_api.aws_apigatewayv2_api.this
+  override_during = plan
+  values = {
+    api_endpoint  = "https://paperplane.execute-api.eu-west-2.amazonaws.com"
+    execution_arn = "arn:aws:execute-api:eu-west-2:123456789012:paperplane"
+  }
+}
+
+override_resource {
+  target          = aws_cloudfront_cache_policy.api_pokedex
+  override_during = plan
+  values          = { id = "CACHE-API-DEFAULT" }
+}
+
+override_resource {
+  target          = aws_cloudfront_cache_policy.api_paper_plane_entries
+  override_during = plan
+  values          = { id = "CACHE-API-PAPER-PLANE-ENTRIES" }
+}
+
+override_resource {
+  target          = aws_cloudfront_cache_policy.api_recipes_read
+  override_during = plan
+  values          = { id = "CACHE-API-RECIPES-READ" }
+}
+
+override_resource {
+  target          = aws_cloudfront_origin_request_policy.api_query_strings
+  override_during = plan
+  values          = { id = "ORIGIN-API-QUERY-STRINGS" }
+}
+
+override_resource {
+  target          = aws_cloudfront_response_headers_policy.api
+  override_during = plan
+  values          = { id = "HEADERS-API" }
+}
+
+override_data {
+  target = data.aws_secretsmanager_secret_version.paper_plane_origin
+  values = { secret_string = "origin-secret-value" }
 }
 
 run "deploy_roles_trust_only_their_repos_main_branch" {
@@ -1065,5 +1153,137 @@ run "rescore_runs_only_when_the_core_pin_or_rescore_code_changes" {
   assert {
     condition     = aws_lambda_invocation.paper_plane_rescore.function_name == "paper-plane-rescore"
     error_message = "Apply must invoke the rescore function."
+  }
+}
+
+# --- api.akli.dev ---
+
+run "api_routes_each_path_to_its_api_and_cache_rules_in_order" {
+  command = plan
+
+  # CloudFront takes the first pattern that matches, so /recipes/admin* must
+  # come before /recipes/* and /paper-plane/entries before /paper-plane/*.
+  assert {
+    condition = [
+      for b in aws_cloudfront_distribution.api.ordered_cache_behavior : {
+        path   = b.path_pattern
+        origin = one([for o in aws_cloudfront_distribution.api.origin : o.domain_name if o.origin_id == b.target_origin_id])
+        cache  = b.cache_policy_id
+      }
+      ] == [
+      { path = "/pokedex/*", origin = "pokedex.execute-api.eu-west-2.amazonaws.com", cache = "CACHE-API-DEFAULT" },
+      { path = "/auth/*", origin = "auth.execute-api.eu-west-2.amazonaws.com", cache = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" },
+      { path = "/me/*", origin = "recipes.execute-api.eu-west-2.amazonaws.com", cache = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" },
+      { path = "/recipes/admin*", origin = "recipes.execute-api.eu-west-2.amazonaws.com", cache = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" },
+      { path = "/recipes", origin = "recipes.execute-api.eu-west-2.amazonaws.com", cache = "CACHE-API-RECIPES-READ" },
+      { path = "/recipes/*", origin = "recipes.execute-api.eu-west-2.amazonaws.com", cache = "CACHE-API-RECIPES-READ" },
+      { path = "/paper-plane/entries", origin = "paperplane.execute-api.eu-west-2.amazonaws.com", cache = "CACHE-API-PAPER-PLANE-ENTRIES" },
+      { path = "/paper-plane/*", origin = "paperplane.execute-api.eu-west-2.amazonaws.com", cache = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" },
+    ]
+    error_message = "api.akli.dev must route each path to its new HTTP API with its cache rule, /recipes/admin* before /recipes/* and /paper-plane/entries before /paper-plane/*; admin, /me, /auth and the rest of /paper-plane uncached."
+  }
+}
+
+run "api_caches_the_paper_plane_top_list_30_seconds_keyed_on_cursor_and_origin" {
+  command = plan
+
+  # Origin is in the key because API Gateway adds CORS headers only for
+  # plane.akli.dev; cursor is the only parameter the handler reads.
+  assert {
+    condition = [for p in aws_cloudfront_cache_policy.api_paper_plane_entries.parameters_in_cache_key_and_forwarded_to_origin : {
+      ttl     = [aws_cloudfront_cache_policy.api_paper_plane_entries.min_ttl, aws_cloudfront_cache_policy.api_paper_plane_entries.default_ttl, aws_cloudfront_cache_policy.api_paper_plane_entries.max_ttl]
+      headers = flatten([for h in p.headers_config : [for i in h.headers : i.items]])
+      queries = flatten([for q in p.query_strings_config : [for i in q.query_strings : i.items]])
+      cookies = [for c in p.cookies_config : c.cookie_behavior]
+      }] == [{
+      ttl     = [0, 30, 30]
+      headers = ["Origin"]
+      queries = ["cursor"]
+      cookies = ["none"]
+    }]
+    error_message = "The Paper Plane top list must be cached for at most 30 s, keyed on Origin and the cursor parameter only."
+  }
+}
+
+run "api_caches_public_recipe_reads_60_seconds_keyed_on_origin" {
+  command = plan
+
+  # Origin is in the key so a response cached for the SSR fetch, which sends
+  # none and gets no CORS headers, never reaches the browser.
+  assert {
+    condition = [for p in aws_cloudfront_cache_policy.api_recipes_read.parameters_in_cache_key_and_forwarded_to_origin : {
+      ttl     = [aws_cloudfront_cache_policy.api_recipes_read.min_ttl, aws_cloudfront_cache_policy.api_recipes_read.default_ttl, aws_cloudfront_cache_policy.api_recipes_read.max_ttl]
+      headers = flatten([for h in p.headers_config : [for i in h.headers : i.items]])
+      queries = [for q in p.query_strings_config : q.query_string_behavior]
+      cookies = [for c in p.cookies_config : c.cookie_behavior]
+      }] == [{
+      ttl     = [0, 60, 60]
+      headers = ["Origin"]
+      queries = ["none"]
+      cookies = ["none"]
+    }]
+    error_message = "Public recipe reads must be cached for at most 60 s, keyed on Origin only."
+  }
+}
+
+run "api_forwards_every_viewer_header_but_host_on_login_and_write_paths" {
+  command = plan
+
+  # Without Authorization the authorisers turn every logged-in call away.
+  assert {
+    condition = toset([
+      for b in aws_cloudfront_distribution.api.ordered_cache_behavior : b.path_pattern
+      if b.origin_request_policy_id == "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      ]) == toset([
+      "/auth/*", "/me/*", "/recipes/admin*", "/recipes", "/recipes/*", "/paper-plane/entries", "/paper-plane/*",
+    ])
+    error_message = "Every behaviour but /pokedex/* must forward all viewer headers except Host (AllViewerExceptHostHeader)."
+  }
+}
+
+run "api_sends_the_origin_secret_to_paper_plane_only" {
+  command = plan
+
+  assert {
+    condition = {
+      for o in aws_cloudfront_distribution.api.origin : o.origin_id => { for h in o.custom_header : h.name => h.value }
+      } == {
+      pokedex       = {}
+      auth          = {}
+      recipes       = {}
+      "paper-plane" = { "X-Origin-Verify" = "origin-secret-value" }
+    }
+    error_message = "Only the Paper Plane origin may receive X-Origin-Verify, and its value must be the adopted origin secret's."
+  }
+}
+
+run "api_sends_security_headers_on_every_behaviour" {
+  command = plan
+
+  assert {
+    condition = toset(concat(
+      [for b in aws_cloudfront_distribution.api.default_cache_behavior : b.response_headers_policy_id],
+      [for b in aws_cloudfront_distribution.api.ordered_cache_behavior : b.response_headers_policy_id],
+    )) == toset(["HEADERS-API"])
+    error_message = "Every api.akli.dev behaviour must carry the security headers."
+  }
+}
+
+run "api_caches_pokedex_reads_5_minutes_keyed_on_every_query_string" {
+  command = plan
+
+  assert {
+    condition = [for p in aws_cloudfront_cache_policy.api_pokedex.parameters_in_cache_key_and_forwarded_to_origin : {
+      ttl     = [aws_cloudfront_cache_policy.api_pokedex.min_ttl, aws_cloudfront_cache_policy.api_pokedex.default_ttl, aws_cloudfront_cache_policy.api_pokedex.max_ttl]
+      headers = [for h in p.headers_config : h.header_behavior]
+      queries = [for q in p.query_strings_config : q.query_string_behavior]
+      cookies = [for c in p.cookies_config : c.cookie_behavior]
+      }] == [{
+      ttl     = [0, 300, 300]
+      headers = ["none"]
+      queries = ["all"]
+      cookies = ["none"]
+    }]
+    error_message = "Pokedex reads must be cached for at most 5 minutes, keyed on every query string and nothing else."
   }
 }
