@@ -269,7 +269,19 @@ new_bucket() { printf 'akli-%s-%s' "$1" "$ACCOUNT"; }
 old_bucket_var() { printf 'OLD_BUCKET_%s' "$(tr '[:lower:]' '[:upper:]' <<<"$1")"; }
 old_bucket() { local v; v=$(old_bucket_var "$1"); printf '%s' "${!v}"; }
 
-bucket_exists() { aws s3api head-bucket --bucket "$1" >/dev/null 2>&1; }
+# aws_found NOT_FOUND_REGEX CMD...: true when CMD succeeds, false when it fails
+# with a not-found error matching the regex. Any other error (an expired
+# session, throttling, a denied call) stops the wizard, so "couldn't check"
+# never reads as "already gone".
+aws_found() {
+  local pattern="$1" err; shift
+  if err=$("$@" 2>&1 >/dev/null); then return 0; fi
+  grep -qE "$pattern" <<<"$err" && return 1
+  fail "AWS call failed: ${err:-$*}
+  If the session expired, run aws login first."
+}
+
+bucket_exists() { aws_found '\(404\)|Not Found|NoSuchBucket' aws s3api head-bucket --bucket "$1"; }
 
 # bucket_keys BUCKET: every key, one per line, sorted.
 bucket_keys() {
@@ -291,13 +303,13 @@ empty_bucket() {
 }
 
 stack_exists() {
-  aws cloudformation describe-stacks --stack-name "$1" --region "$2" >/dev/null 2>&1
+  aws_found 'does not exist' aws cloudformation describe-stacks --stack-name "$1" --region "$2"
 }
 
 # delete_stack NAME REGION turns off termination protection, deletes the
 # stack and waits. On failure it shows why and offers a retry.
 delete_stack() {
-  local name="$1" region="$2"
+  local name="$1" region="$2" failed
   if ! stack_exists "$name" "$region"; then ok "$name ($region) is already gone"; return; fi
   while :; do
     say "Deleting $name ($region)…"
@@ -311,6 +323,20 @@ delete_stack() {
     aws cloudformation describe-stack-events --stack-name "$name" --region "$region" \
       --query "StackEvents[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId,ResourceStatusReason]" \
       --output text | sed -n '1,10s/^/      /p'
+    failed=$(aws cloudformation describe-stack-resources --stack-name "$name" --region "$region" \
+      --query "StackResources[?ResourceStatus=='DELETE_FAILED'].LogicalResourceId" --output text)
+    if [[ -n "$failed" && "$failed" != None ]]; then
+      note "CloudFormation can delete the stack and leave just these behind: $failed"
+      note "Do that only for CDK helpers or things already gone, never for an adopted resource."
+      if confirm "Delete $name, leaving those resources in place?"; then
+        # shellcheck disable=SC2086 # one logical ID per word
+        aws cloudformation delete-stack --stack-name "$name" --region "$region" --retain-resources $failed
+        if aws cloudformation wait stack-delete-complete --stack-name "$name" --region "$region" 2>/dev/null; then
+          ok "$name deleted (left behind: $failed)"; return
+        fi
+        continue
+      fi
+    fi
     confirm "Fix that in another terminal, then retry the delete?" || fail "Stopped: $name failed to delete."
   done
 }
@@ -777,7 +803,7 @@ if ! already_done TOOLKIT; then
       aws s3api delete-bucket --bucket "$bucket" --region "$region"
       ok "deleted $bucket"
     fi
-    if [[ -n "$repo" ]] && aws ecr describe-repositories --repository-names "$repo" --region "$region" >/dev/null 2>&1; then
+    if [[ -n "$repo" ]] && aws_found RepositoryNotFoundException aws ecr describe-repositories --repository-names "$repo" --region "$region"; then
       aws ecr delete-repository --repository-name "$repo" --region "$region" --force >/dev/null
       ok "deleted the $repo repository"
     fi
@@ -819,7 +845,7 @@ if ! already_done LEFTOVERS; then
   for region in "$REGION" "$CERT_REGION"; do
     while read -r group; do
       [[ "$group" =~ $cdk_names ]] || continue
-      aws lambda get-function --function-name "${group#/aws/lambda/}" --region "$region" >/dev/null 2>&1 \
+      aws_found ResourceNotFoundException aws lambda get-function --function-name "${group#/aws/lambda/}" --region "$region" \
         || orphans+=("$region $group")
     done < <(aws logs describe-log-groups --region "$region" --log-group-name-prefix /aws/lambda/ \
       --query 'logGroups[].logGroupName' --output text | tr '\t' '\n')
@@ -854,7 +880,7 @@ if ! already_done LEFTOVERS; then
     ok "no CDK SSM parameters left"
   fi
 
-  if aws iam get-user --user-name cdk-github-actions >/dev/null 2>&1; then
+  if aws_found NoSuchEntity aws iam get-user --user-name cdk-github-actions; then
     warn "The cdk-github-actions IAM user still exists: delete its access keys and the user in IAM."
     SKIPPED+=("Delete the cdk-github-actions IAM user")
   else
