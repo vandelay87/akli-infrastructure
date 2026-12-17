@@ -35,10 +35,9 @@ export function throttleDefaultStage(api: HttpApi, throttle: StageThrottle): voi
 }
 
 /**
- * Keeps a resource in AWS when its stack is deleted or it is replaced. Spec
- * 0001's cutover deletes every CDK stack after Terraform has taken over, so
- * everything Terraform adopted, and the old buckets it copies from, must be
- * left behind rather than deleted with the stack.
+ * Keeps a resource in AWS when its stack is deleted or it is replaced. The
+ * Terraform cutover deletes every CDK stack (spec 0001). What Terraform
+ * adopted must stay behind.
  */
 export function retain(...resources: Array<{ applyRemovalPolicy(policy: RemovalPolicy): void }>): void {
   for (const resource of resources) resource.applyRemovalPolicy(RemovalPolicy.RETAIN)

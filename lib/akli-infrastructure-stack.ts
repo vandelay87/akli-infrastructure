@@ -89,8 +89,8 @@ export class AkliInfrastructureStack extends Stack {
       invokeMode: lambda.InvokeMode.RESPONSE_STREAM,
     })
 
-    // Terraform adopts the function and its URL; only its role and invoke
-    // permissions are recreated.
+    // Terraform adopts the function and its URL (spec 0001). Only its role
+    // and invoke permissions are recreated.
     retain(ssrFunction, ssrFunctionUrl)
 
     const ssrCachePolicy = createCachePolicy(this, 'SsrCachePolicy', {
@@ -298,8 +298,8 @@ export class AkliInfrastructureStack extends Stack {
     paperPlaneDeployRole.addToPolicy(s3AppAccessStatement(paperPlaneBucket))
     this.paperPlaneDeployRole = paperPlaneDeployRole
 
-    // Adopted by Terraform. The roles' CDK inline policies are not: Terraform
-    // writes its own, and these go with the stack.
+    // Adopted by Terraform (spec 0001). The roles' CDK inline policies are
+    // not. Terraform writes its own, and these go with the stack.
     retain(
       distribution,
       siteRecord,

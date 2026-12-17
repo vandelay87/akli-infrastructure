@@ -2,15 +2,18 @@ import type { Template } from 'aws-cdk-lib/assertions'
 
 export type CfnResource = { Type: string; Properties: Record<string, unknown>; DeletionPolicy?: string; UpdateReplacePolicy?: string }
 
+function resourceEntriesByLogicalIdPrefix(template: Template, type: string, idPrefix: string): Array<[string, CfnResource]> {
+  return Object.entries(template.toJSON().Resources as Record<string, CfnResource>).filter(
+    ([logicalId, r]) => r.Type === type && logicalId.startsWith(idPrefix),
+  )
+}
+
 // Finds the [logicalId, resource] entry for the given CFN type whose logical ID starts
 // with idPrefix. CDK appends an 8-character hash to the construct ID to form the logical
 // ID (e.g. construct ID 'PokedexBucket' -> logical ID 'PokedexBucketAB12CD34'), so an
 // exact-match lookup would never succeed. Pass '' as idPrefix to match on type alone.
 export function findResourceEntryByLogicalIdPrefix(template: Template, type: string, idPrefix: string): [string, CfnResource] {
-  const resources = template.toJSON().Resources as Record<string, CfnResource>
-  const entries = Object.entries(resources).filter(
-    ([logicalId, r]) => r.Type === type && logicalId.startsWith(idPrefix),
-  )
+  const entries = resourceEntriesByLogicalIdPrefix(template, type, idPrefix)
   if (entries.length === 0) throw new Error(`${type} with logical ID prefix "${idPrefix}" not found in template`)
   if (entries.length > 1) {
     throw new Error(
@@ -128,9 +131,7 @@ export function crossStackCloudFrontStatements(statements: CfnPolicyStatement[])
  * Terraform cutover leaves it in place. Fails if nothing matches.
  */
 export function expectRetained(template: Template, type: string, idPrefix = ''): void {
-  const resources = Object.entries(template.toJSON().Resources as Record<string, CfnResource>).filter(
-    ([logicalId, r]) => r.Type === type && logicalId.startsWith(idPrefix),
-  )
+  const resources = resourceEntriesByLogicalIdPrefix(template, type, idPrefix)
   expect(resources.length).toBeGreaterThan(0)
   for (const [logicalId, r] of resources) {
     expect({ logicalId, DeletionPolicy: r.DeletionPolicy, UpdateReplacePolicy: r.UpdateReplacePolicy }).toEqual({
