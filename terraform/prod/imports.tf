@@ -190,3 +190,65 @@ import {
   to       = aws_cognito_user_group.auth[each.key]
   id       = "${local.auth_user_pool_id}/${each.key}"
 }
+
+# --- Recipes ---
+
+import {
+  to = aws_dynamodb_table.recipes
+  id = "recipes"
+}
+
+# The bucket and each part of its configuration, all set by CDK, so the plan
+# shows what changes in place rather than overwriting it unseen.
+import {
+  to = aws_s3_bucket.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_public_access_block.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_ownership_controls.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_server_side_encryption_configuration.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_lifecycle_configuration.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_cors_configuration.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_policy.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+import {
+  to = aws_s3_bucket_notification.recipe_images
+  id = local.recipe_images_bucket_name
+}
+
+# --- images.akli.dev ---
+
+import {
+  to = aws_cloudfront_distribution.images
+  id = "ELC1X6H7LSJXQ"
+}
+
+import {
+  for_each = toset(["A", "AAAA"])
+  to       = aws_route53_record.images[each.key]
+  id       = "${data.aws_route53_zone.akli_dev.zone_id}_${local.images_hostname}_${each.key}"
+}

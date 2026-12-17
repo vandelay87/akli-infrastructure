@@ -77,14 +77,22 @@ resource "aws_s3_bucket_policy" "site" {
       },
       {
         # ListBucket keeps a missing key a 404 rather than a 403, as today.
-        # images.akli.dev also serves `blog/*` from here; ticket 9 (#315)
-        # grants it.
         Sid       = "AllowSiteDistributionRead"
         Effect    = "Allow"
         Principal = { Service = "cloudfront.amazonaws.com" }
         Action    = ["s3:GetObject", "s3:ListBucket"]
         Resource  = [local.site_bucket_arn, "${local.site_bucket_arn}/*"]
         Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.site.arn } }
+      },
+      {
+        # images.akli.dev serves `blog/*` from here (images.tf). No
+        # ListBucket, so a missing image is a 403 that it turns into its 404.
+        Sid       = "AllowImagesDistributionReadBlog"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:GetObject"
+        Resource  = "${local.site_bucket_arn}/blog/*"
+        Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.images.arn } }
       },
     ]
   })
