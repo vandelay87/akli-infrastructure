@@ -29,3 +29,6 @@ cdk.out
 *.tfplan
 *_override.tf
 crash.log
+
+# Cutover wizard state (scripts/cutover.sh)
+.cutover/
