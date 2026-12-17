@@ -1272,9 +1272,8 @@ run "api_sends_security_headers_on_every_behaviour" {
 run "api_caches_pokedex_reads_5_minutes_keyed_on_every_query_string_and_origin" {
   command = plan
 
-  # Origin is in the key because API Gateway adds CORS headers only when the
-  # request carries it; without it pokedex.akli.dev gets no
-  # Access-Control-Allow-Origin and the browser blocks every read.
+  # Origin is in the key because API Gateway adds CORS headers only for
+  # akli.dev and pokedex.akli.dev; without it the browser blocks every read.
   assert {
     condition = [for p in aws_cloudfront_cache_policy.api_pokedex.parameters_in_cache_key_and_forwarded_to_origin : {
       ttl     = [aws_cloudfront_cache_policy.api_pokedex.min_ttl, aws_cloudfront_cache_policy.api_pokedex.default_ttl, aws_cloudfront_cache_policy.api_pokedex.max_ttl]
