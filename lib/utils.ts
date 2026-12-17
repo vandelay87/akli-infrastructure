@@ -1,5 +1,5 @@
 import type { StackProps } from 'aws-cdk-lib';
-import { Tags } from 'aws-cdk-lib'
+import { RemovalPolicy, Tags } from 'aws-cdk-lib'
 import type { CfnStage, HttpApi } from 'aws-cdk-lib/aws-apigatewayv2'
 import type { Construct } from 'constructs'
 
@@ -32,4 +32,13 @@ export function throttleDefaultStage(api: HttpApi, throttle: StageThrottle): voi
     throttlingRateLimit: throttle.rateLimit,
     throttlingBurstLimit: throttle.burstLimit,
   }
+}
+
+/**
+ * Keeps a resource in AWS when its stack is deleted or it is replaced. The
+ * Terraform cutover deletes every CDK stack (spec 0001). What Terraform
+ * adopted must stay behind.
+ */
+export function retain(...resources: Array<{ applyRemovalPolicy(policy: RemovalPolicy): void }>): void {
+  for (const resource of resources) resource.applyRemovalPolicy(RemovalPolicy.RETAIN)
 }

@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { PaperPlaneStack } from '../lib/paper-plane-stack'
 import packageJson from '../package.json'
+import { expectRetained } from './cdk-test-helpers'
 
 function createTestStack(): Template {
   const app = new cdk.App()
@@ -270,6 +271,18 @@ describe('PaperPlaneStack', () => {
       template.hasResourceProperties('AWS::DynamoDB::Table', {
         Tags: Match.arrayWith([Match.objectLike({ Key, Value })]),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts these before the cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it('retains the entries and rate-limit tables', () => {
+      template.resourceCountIs('AWS::DynamoDB::Table', 2)
+      expectRetained(template, 'AWS::DynamoDB::Table')
+    })
+
+    it('retains the origin secret', () => {
+      expectRetained(template, 'AWS::SecretsManager::Secret', 'OriginSecret')
     })
   })
 })

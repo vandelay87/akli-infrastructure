@@ -3,6 +3,7 @@ import { Stack } from 'aws-cdk-lib'
 import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager'
 import * as route53 from 'aws-cdk-lib/aws-route53'
 import type { Construct } from 'constructs'
+import { retain } from './utils'
 
 const DOMAIN_NAME = 'akli.dev'
 const WWW_DOMAIN_NAME = `www.${DOMAIN_NAME}`
@@ -56,6 +57,19 @@ export class CertificateStack extends Stack {
     this.storybookCertificate = this.dnsValidatedCertificate('StorybookCert', STORYBOOK_DOMAIN_NAME)
 
     this.paperPlaneCertificate = this.dnsValidatedCertificate('PaperPlaneCert', PAPER_PLANE_DOMAIN_NAME)
+
+    // Adopted by Terraform (spec 0001). Retaining a certificate also keeps
+    // its DNS validation record.
+    retain(
+      this.hostedZone,
+      this.certificate,
+      this.apiCertificate,
+      this.imagesCertificate,
+      this.pokedexCertificate,
+      this.sandboxCertificate,
+      this.storybookCertificate,
+      this.paperPlaneCertificate,
+    )
   }
 
   private dnsValidatedCertificate(id: string, domainName: string) {

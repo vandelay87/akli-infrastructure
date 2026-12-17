@@ -3,6 +3,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions'
 import * as certificatemanager from 'aws-cdk-lib/aws-certificatemanager'
 import * as route53 from 'aws-cdk-lib/aws-route53'
 import { ApiStack } from '../lib/api-stack'
+import { expectRetained } from './cdk-test-helpers'
 
 function createTestStack(): Template {
   const app = new cdk.App()
@@ -580,6 +581,19 @@ describe('ApiStack', () => {
           Match.objectLike({ Key: 'ManagedBy', Value: 'cdk' }),
         ]),
       })
+    })
+  })
+
+  // Spec 0001: Terraform adopts the distribution and its DNS before the
+  // cutover deletes this stack.
+  describe('Retained when the stack is deleted', () => {
+    it('retains the distribution', () => {
+      expectRetained(template, 'AWS::CloudFront::Distribution')
+    })
+
+    it('retains its DNS records', () => {
+      template.resourceCountIs('AWS::Route53::RecordSet', 1)
+      expectRetained(template, 'AWS::Route53::RecordSet')
     })
   })
 })

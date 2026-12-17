@@ -9,7 +9,7 @@ import type * as s3 from 'aws-cdk-lib/aws-s3'
 import type { Construct } from 'constructs'
 import { createSecurityHeadersPolicy } from './cdn-policies'
 import { createCrossStackOacOrigin } from './s3-policies'
-import { applyStackTags } from './utils'
+import { applyStackTags, retain } from './utils'
 
 export interface AppSiteStackProps extends StackProps {
   /** e.g. 'Pokedex' | 'Sandbox' — used to build descriptive construct IDs */
@@ -98,17 +98,21 @@ export class AppSiteStack extends Stack {
 
     const aliasTarget = route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution))
 
-    new route53.ARecord(this, `${appName}AliasRecord`, {
+    const aRecord = new route53.ARecord(this, `${appName}AliasRecord`, {
       zone: hostedZone,
       recordName,
       target: aliasTarget,
     })
 
-    new route53.AaaaRecord(this, `${appName}AaaaAliasRecord`, {
+    const aaaaRecord = new route53.AaaaRecord(this, `${appName}AaaaAliasRecord`, {
       zone: hostedZone,
       recordName,
       target: aliasTarget,
     })
+
+    // Adopted by Terraform (spec 0001), so the cutover's stack delete leaves
+    // them. The invalidation policy above is recreated and goes with the stack.
+    retain(distribution, aRecord, aaaaRecord)
 
     applyStackTags(this, props)
   }

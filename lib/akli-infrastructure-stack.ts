@@ -14,6 +14,7 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager'
 import type { Construct } from 'constructs'
 import { createCachePolicy, createImageCachePolicy, createSecurityHeadersPolicy } from './cdn-policies'
 import { createHardenedAppBucket, grantCloudFrontRead } from './s3-policies'
+import { retain } from './utils'
 
 interface AkliInfrastructureStackProps extends StackProps {
   hostedZone: route53.IHostedZone
@@ -87,6 +88,10 @@ export class AkliInfrastructureStack extends Stack {
       authType: lambda.FunctionUrlAuthType.AWS_IAM,
       invokeMode: lambda.InvokeMode.RESPONSE_STREAM,
     })
+
+    // Terraform adopts the function and its URL (spec 0001). Only its role
+    // and invoke permissions are recreated.
+    retain(ssrFunction, ssrFunctionUrl)
 
     const ssrCachePolicy = createCachePolicy(this, 'SsrCachePolicy', {
       cachePolicyName: 'SsrCachePolicy',
@@ -185,13 +190,13 @@ export class AkliInfrastructureStack extends Stack {
     grantCloudFrontRead(this.siteBucket, distribution, this.account)
 
     // DNS A record for apex domain
-    new route53.ARecord(this, 'SiteAliasRecord', {
+    const siteRecord = new route53.ARecord(this, 'SiteAliasRecord', {
       zone: hostedZone,
       target: route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution)),
     })
 
     // DNS A record for www subdomain
-    new route53.ARecord(this, 'WWWSiteAliasRecord', {
+    const wwwSiteRecord = new route53.ARecord(this, 'WWWSiteAliasRecord', {
       zone: hostedZone,
       recordName: 'www',
       target: route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution)),
@@ -292,6 +297,20 @@ export class AkliInfrastructureStack extends Stack {
     })
     paperPlaneDeployRole.addToPolicy(s3AppAccessStatement(paperPlaneBucket))
     this.paperPlaneDeployRole = paperPlaneDeployRole
+
+    // Adopted by Terraform (spec 0001). The roles' CDK inline policies are
+    // not. Terraform writes its own, and these go with the stack.
+    retain(
+      distribution,
+      siteRecord,
+      wwwSiteRecord,
+      githubOidcProvider,
+      personalWebsiteDeployRole,
+      pokedexDeployRole,
+      sandboxDeployRole,
+      storybookDeployRole,
+      paperPlaneDeployRole,
+    )
 
     // IAM user for CDK GitHub Actions (separate user for infrastructure)
     const cdkUser = new iam.User(this, 'CDKGitHubActionsUser', {

@@ -10,7 +10,7 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment'
 import type { Construct } from 'constructs'
 import { createImageCachePolicy, createSecurityHeadersPolicy } from './cdn-policies'
 import { createCrossStackOacOrigin } from './s3-policies'
-import { applyStackTags } from './utils'
+import { applyStackTags, retain } from './utils'
 
 const IMAGES_DOMAIN_NAME = 'images.akli.dev'
 
@@ -93,17 +93,21 @@ export class ImagesStack extends Stack {
 
     const aliasTarget = route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(distribution))
 
-    new route53.ARecord(this, 'ImagesAliasRecord', {
+    const aRecord = new route53.ARecord(this, 'ImagesAliasRecord', {
       zone: hostedZone,
       recordName: 'images',
       target: aliasTarget,
     })
 
-    new route53.AaaaRecord(this, 'ImagesAaaaAliasRecord', {
+    const aaaaRecord = new route53.AaaaRecord(this, 'ImagesAaaaAliasRecord', {
       zone: hostedZone,
       recordName: 'images',
       target: aliasTarget,
     })
+
+    // Adopted by Terraform (spec 0001), so the cutover's stack delete leaves
+    // them. The error-page deployment keeps its files on delete by default.
+    retain(distribution, aRecord, aaaaRecord)
 
     applyStackTags(this, props)
   }
