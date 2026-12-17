@@ -6,16 +6,11 @@
   "engines": {
     "node": ">=24"
   },
-  "bin": {
-    "akli-cdk": "bin/akli-cdk.js"
-  },
   "scripts": {
     "build": "ts-node functions/build.ts",
     "typecheck": "tsc --noEmit",
-    "watch": "tsc -w",
     "test": "jest",
     "lint": "eslint .",
-    "cdk": "cdk",
     "paper-plane:moderate": "ts-node scripts/paper-plane-moderate.ts"
   },
   "devDependencies": {
@@ -29,7 +24,6 @@
     "@types/aws-lambda": "^8.10.164",
     "@types/jest": "^30.0.0",
     "@types/node": "26.6.12",
-    "aws-cdk": "2.1150.0",
     "aws-sdk-client-mock": "^4.1.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
@@ -47,8 +41,6 @@
   },
   "dependencies": {
     "@akli-dev/paper-plane": "0.3.0",
-    "@aws-sdk/client-secrets-manager": "^3.1161.0",
-    "aws-cdk-lib": "2.279.0",
-    "constructs": "^10.8.1"
+    "@aws-sdk/client-secrets-manager": "^3.1161.0"
   }
 }

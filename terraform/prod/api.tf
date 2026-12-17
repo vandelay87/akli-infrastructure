@@ -98,8 +98,11 @@ locals {
 # Proves to the Paper Plane handler that a request came through api.akli.dev
 # (see functions/paper-plane/paper-plane-origin.ts). The value lands in state,
 # which the spec accepts: the state bucket is private, encrypted and TLS-only.
+# Looked up by name rather than through the resource, so the read doesn't wait
+# on it: a planned change to the secret (a create, under the test mocks) would
+# defer the value to apply.
 data "aws_secretsmanager_secret_version" "paper_plane_origin" {
-  secret_id = aws_secretsmanager_secret.paper_plane_origin.id
+  secret_id = local.paper_plane_origin_secret_name
 }
 
 # --- Policies ---

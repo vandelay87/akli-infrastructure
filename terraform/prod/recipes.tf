@@ -181,8 +181,7 @@ resource "aws_s3_bucket_policy" "recipe_images" {
       },
       {
         # GetObject only: a missing key is a 403, which images.akli.dev turns
-        # into its 404 page. CDK granted every distribution in the account;
-        # this names the images one.
+        # into its 404 page. Only the images distribution may read.
         Sid       = "AllowImagesDistributionRead"
         Effect    = "Allow"
         Principal = { Service = "cloudfront.amazonaws.com" }
@@ -323,8 +322,7 @@ resource "aws_lambda_permission" "recipes_image_resizer_s3" {
   source_account = local.account_id
 }
 
-# Replaces CDK's notification (which pointed at akli-image-resizer) on the
-# take-over apply.
+# Sends new uploads to the resizer.
 resource "aws_s3_bucket_notification" "recipe_images" {
   bucket = aws_s3_bucket.recipe_images.id
 

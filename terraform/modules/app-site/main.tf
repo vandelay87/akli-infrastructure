@@ -130,7 +130,7 @@ resource "aws_cloudfront_distribution" "this" {
 
   # SPA fallback. The bucket is private and grants no ListBucket, so a missing
   # key comes back as 403, not 404: both serve the app shell. The 300 s error
-  # cache is CloudFront's default, which the CDK distributions run with;
+  # cache is CloudFront's default, which the adopted distributions run with;
   # leaving it unset would make every plan show a change.
   custom_error_response {
     error_code            = 403

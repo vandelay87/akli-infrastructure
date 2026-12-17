@@ -4,11 +4,8 @@
     "allowJs": true
   },
   "include": [
-    "bin/**/*.ts",
-    "lib/**/*.ts",
     "functions/**/*.ts",
-    "lambda/**/*.ts",
     "test/**/*.ts"
   ],
-  "exclude": ["node_modules", "cdk.out", "dist", "functions/dist"]
+  "exclude": ["node_modules", "functions/dist"]
 }

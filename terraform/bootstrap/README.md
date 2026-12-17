@@ -6,7 +6,7 @@ The Terraform root that `prod` and CI stand on. It creates:
 - **`akli-infrastructure-plan`**: assumed by this repo's pull-request workflows through GitHub OIDC (`sub` = `repo:vandelay87/akli-infrastructure:pull_request`). It has `ReadOnlyAccess`, can read the `paper-plane/origin-verify` secret, and in the state bucket can write only `prod`'s lockfiles (`prod/*.tflock`). That means `prod` must keep its state under the `prod/` prefix.
 - **`akli-infrastructure-apply`**: assumed on pushes to `main` (`sub` = `repo:vandelay87/akli-infrastructure:ref:refs/heads/main`). It has `AdministratorAccess`.
 
-Both roles use the existing GitHub OIDC provider, which they look up rather than create. `prod` adopts that provider.
+Both roles use the GitHub OIDC provider, which `prod` manages, so `bootstrap` looks it up rather than creating it.
 
 The owner applies this root from a laptop. CI never applies it, because the roles it creates are the ones CI assumes.
 
@@ -16,7 +16,7 @@ Its state lives in the bucket it creates, under `bootstrap/terraform.tfstate`. T
 
 - Terraform at the version in [`.terraform-version`](../../.terraform-version) (e.g. `tfenv install`).
 - Admin credentials for the account in your shell (`aws login`).
-- The CDK `AkliInfrastructureStack` deployed, since it owns the OIDC provider and the origin secret.
+- The GitHub OIDC provider and the `paper-plane/origin-verify` secret already in the account. `prod` manages both; this root only looks them up.
 
 Run everything below from `terraform/bootstrap`.
 

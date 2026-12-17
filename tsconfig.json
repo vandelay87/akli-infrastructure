@@ -3,11 +3,9 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "outDir": "dist",
     "lib": [
       "es2022"
     ],
-    "declaration": true,
     "strict": true,
     "noImplicitAny": true,
     "strictNullChecks": true,
@@ -19,7 +17,6 @@
     "noFallthroughCasesInSwitch": false,
     "inlineSourceMap": true,
     "inlineSources": true,
-    "experimentalDecorators": true,
     "strictPropertyInitialization": false,
     "esModuleInterop": true,
     "resolveJsonModule": true,
@@ -34,8 +31,6 @@
   },
   "exclude": [
     "node_modules",
-    "cdk.out",
-    "dist",
     "functions/dist"
   ]
 }

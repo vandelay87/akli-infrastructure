@@ -1,96 +1,107 @@
 # akli-infrastructure
 
-AWS CDK infrastructure for [akli.dev](https://akli.dev). Manages the SSR site (Lambda with S3 failover) and static assets on CloudFront, the per-app subdomains, the Pokedex, Auth, Recipe and Paper Plane APIs, images.akli.dev, Route 53 and ACM.
+Terraform for [akli.dev](https://akli.dev): the SSR site (a streaming Lambda Function URL with S3 failover) on CloudFront, the per-app subdomains, the Pokedex, Auth, Recipes and Paper Plane APIs, api.akli.dev, images.akli.dev, Route 53 and ACM. Everything lives in one AWS account, in `eu-west-2`, with the CloudFront certificates in `us-east-1`.
 
-## Architecture
+The migration to Terraform is recorded in [spec 0001](docs/specs/0001-terraform-migration.md) and ADR 0001 in [`docs/adr/`](docs/adr/).
 
-Twelve CDK stacks deployed across regions:
-
-| Stack | Region | Resources |
-|-------|--------|-----------|
-| CertificateStack | us-east-1 | Route 53 hosted zone, ACM certificates (required by CloudFront) |
-| AkliInfrastructureStack | eu-west-2 | S3 buckets (site, Pokedex, Sandbox, Storybook, PaperPlane), CloudFront distribution, Route 53 records, IAM users, GitHub OIDC provider, per-app deploy roles |
-| PokedexStack | eu-west-2 | DynamoDB table, HTTP API Gateway (throttled to 20 req/s, burst 40), Lambda handlers |
-| PaperPlaneStack | eu-west-2 | DynamoDB entries table, rate-limit table, origin secret for CloudFront's `X-Origin-Verify` header, HTTP API Gateway (throttled to 20 req/s, burst 40, shared by reads and writes), Lambda handler for the Paper Plane leaderboard, rescore Lambda run by a CDK Trigger on deploy |
-| AuthStack | eu-west-2 | Cognito user pool, HTTP API Gateway (throttled to 5 req/s, burst 10), Lambda handlers, JWT authoriser, CloudWatch alarms |
-| RecipeStack | eu-west-2 | DynamoDB table, S3 image bucket, HTTP API Gateway (throttled to 20 req/s, burst 40), Lambda handlers (CRUD, image upload, image resizer), JWT authoriser |
-| ImagesStack | eu-west-2 | CloudFront distribution for images.akli.dev, OACs, Route 53 records — serves recipe images from the recipe-images bucket under `recipes/*` and blog images from the site bucket (`AkliInfrastructureStack`) under `blog/*` |
-| ApiStack | eu-west-2 | CloudFront distribution for api.akli.dev, routes to Pokedex, Auth, Recipe and Paper Plane APIs; caches the Paper Plane top list (`/paper-plane/entries`) for 30 s and the public recipe reads (`/recipes`, `/recipes/*`) for 60 s, with `/recipes/admin*` uncached |
-| PokedexSiteStack | eu-west-2 | CloudFront distribution for pokedex.akli.dev, OAC, Route 53 records — serves the Pokedex app from its own bucket root (`AppSiteStack`) |
-| SandboxSiteStack | eu-west-2 | CloudFront distribution for sandbox.akli.dev, OAC, Route 53 records — serves the Sand-box app from its own bucket root (`AppSiteStack`) |
-| StorybookSiteStack | eu-west-2 | CloudFront distribution for storybook.akli.dev, OAC, Route 53 records — serves the `akli-ui` Storybook build from its own bucket root (`AppSiteStack`) |
-| PaperPlaneSiteStack | eu-west-2 | CloudFront distribution for plane.akli.dev, OAC, Route 53 records — serves the Paper Plane game from its own bucket root (`AppSiteStack`) |
-
-`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`/`PaperPlaneSiteStack` are all instances of the same reusable `AppSiteStack` class (`lib/app-site-stack.ts`), parameterised per app — the intended pattern for any future per-app subdomain.
-
-**Migration complete:** Pokedex and Sand-box have fully cut over from path-based routing (`akli.dev/apps/pokedex`, `akli.dev/apps/sand-box`) to the dedicated subdomains above. The old `apps/pokedex*`/`apps/sand-box*` behaviours and the `subdirectoryIndexHandler` CloudFront Function have been removed from `AkliInfrastructureStack` (see `docs/adr/0003-each-app-gets-its-own-subdomain-bucket-and-deploy-role.md`). Stale `apps/pokedex/`/`apps/sand-box/`-prefixed content still needs deleting from `PokedexBucket`/`SandboxBucket` (tracked separately).
+## Layout
 
 ```
-Route 53 (akli.dev, www.akli.dev)
-  → CloudFront (HTTPS, compression, security headers)
-    → Lambda Function URL (SSR, RESPONSE_STREAM) with S3 failover on 5xx
-    → S3 (private, OAC) for static assets
+terraform/
+  bootstrap/            # state bucket + CI's plan/apply roles; applied by the owner
+  prod/                 # all of akli.dev, in one state; applied by CI on main
+  modules/
+    app-site/           # bucket + distribution + OAC + records + Deploy Role
+    http-api/           # HTTP API + throttled default stage + routes + optional JWT authoriser
+    lambda-function/    # function + role + log group, from a built zip
+functions/              # Lambda handlers by service, with their Jest tests
+  build.ts              # esbuild → one deterministic zip per function in functions/dist/
+scripts/                # owner-run scripts (Paper Plane moderation)
+test/scripts/           # Jest tests for scripts/
+assets/errors/404.html  # images.akli.dev's error page
 ```
 
-### CloudFront behaviours
+- **[`terraform/bootstrap`](terraform/bootstrap/README.md)** creates the `akli-terraform-state-<account>` state bucket (versioned, encrypted, TLS-only, native S3 lockfiles) and the two OIDC roles CI assumes. The owner applies it from a laptop.
+- **[`terraform/prod`](terraform/prod/README.md)** is the only other root, one file per service: `dns.tf`, `certificates.tf`, `github_oidc.tf`, `site.tf`, `app_sites.tf`, `images.tf`, `api.tf`, `pokedex.tf`, `auth.tf`, `recipes.tf`, `paper_plane.tf`. Its README says what each file holds.
+- **Modules** exist only where something repeats: four App Sites, four HTTP APIs and eight functions. Everything else is plain resources in `prod`.
 
-- **Default (SSR):** Lambda Function URL origin with S3 failover (OriginGroup, 5xx), 60s TTL, query string forwarding
-- **Static assets (*.js, *.css, etc.):** S3 origin, optimised caching
-- **images/*:** S3 origin, 30-day default TTL, 365-day max, query string caching
-- **pokedex.akli.dev, sandbox.akli.dev, storybook.akli.dev, plane.akli.dev (own distributions):** each app's bucket root as origin, `errorResponses` (403/404 → `/index.html`, 200) for proper SPA fallback instead of a CloudFront Function
+The `aws` provider defaults to `eu-west-2`, and the `aws.us_east_1` alias carries the CloudFront certificates.
+
+### What runs where
+
+| Hostname | Serves |
+|----------|--------|
+| akli.dev, www.akli.dev | SSR function (Node 24, arm64) behind CloudFront, failing over to the `akli-site-<account>` bucket on 5xx. Static assets and `images/*` come straight from the bucket. See [ADR 0002](docs/adr/0002-ssr-on-a-streaming-function-url-with-s3-failover.md) |
+| pokedex., sandbox., storybook., plane.akli.dev | App Sites: each app's own `akli-<app>-<account>` bucket root, SPA fallback through error responses (403/404 → `/index.html`, 200). See [ADR 0003](docs/adr/0003-each-app-gets-its-own-subdomain-bucket-and-deploy-role.md) |
+| api.akli.dev | One distribution in front of the four HTTP APIs: `/pokedex/*` to Pokedex, `/auth/*` to Auth, `/recipes*` and `/me/*` to Recipes, `/paper-plane/*` to Paper Plane |
+| images.akli.dev | `recipes/*` from the recipe-images bucket, `blog/*` from the site bucket; anything else is denied by a CloudFront Function |
+
+### APIs
+
+| API | Throttle (default stage) | Notes |
+|-----|--------------------------|-------|
+| `pokedex-api` | 20 req/s, burst 40 | Read-only on `pokedex-pokemon`. Cached 5 min at the edge |
+| `auth-api` | 5 req/s, burst 10 | Cognito `akli-auth-user-pool`. JWT authoriser on every route but login, refresh and confirm-new-password. Three alarms, no actions |
+| `recipes-api` | 20 req/s, burst 40 | `recipes` table and the recipe-images bucket; uploads under `uploads/` trigger the `sharp` resizer. Public reads cached 60 s keyed on Origin, `/recipes/admin*` uncached |
+| `paper-plane-api` | 20 req/s, burst 40 | Leaderboard scored by re-running `@akli-dev/paper-plane`. Top list cached 30 s. Trusts `CloudFront-Viewer-Address` only on requests carrying the `X-Origin-Verify` secret |
+
+Throttling the default stage also caps direct `execute-api` calls, so nothing reaches a function faster than the stage allows.
 
 ### Security
 
-- S3 public access blocked, SSL enforced
-- HTTPS redirect with HSTS (1 year, preload)
-- X-Frame-Options: DENY, X-Content-Type-Options: nosniff
-- Origin Access Control (only CloudFront can reach S3)
-
-## Stack
-
-- AWS CDK 2 + TypeScript
-- pnpm
+- Every bucket blocks public access and denies non-TLS requests. CloudFront reaches buckets through Origin Access Control only.
+- HTTPS redirect with HSTS (1 year, preload), `X-Frame-Options: DENY` (Storybook: `SAMEORIGIN`), `X-Content-Type-Options: nosniff`.
+- No long-lived AWS keys anywhere. CI and every app repo authenticate through GitHub OIDC.
 
 ## Getting started
 
+Node is pinned in `.nvmrc`, Terraform in `.terraform-version` (e.g. `tfenv install`). Use pnpm, not npm or yarn.
+
 ```bash
 pnpm install
+pnpm build    # functions/dist/*.zip, which terraform/prod reads
 ```
 
-Create a `.env` file:
+To plan `prod` locally, with admin credentials for the account in your shell (`aws login`):
 
+```bash
+cd terraform/prod
+terraform init -backend-config="bucket=akli-terraform-state-$(aws sts get-caller-identity --query Account --output text)"
+terraform plan
 ```
-CDK_DEFAULT_ACCOUNT=<account-id>
-CDK_DEFAULT_REGION=eu-west-2
-```
+
+The state bucket's name holds the account ID, which stays out of the repo, so `init` always passes it in. Don't apply `prod` from a laptop: merge to `main` and let CI apply.
 
 ## Scripts
 
 | Command | Description |
 |---------|-------------|
+| `pnpm build` | Bundle each function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64; `sharp`'s linux-arm64 binary goes in the resizer's zip) |
+| `pnpm test` | Run the Jest tests (handlers, the build, scripts) |
+| `pnpm lint` | Run ESLint |
 | `pnpm typecheck` | Type-check the TypeScript |
-| `pnpm build` | Bundle each Lambda into a deterministic zip in `functions/dist/` |
-| `pnpm watch` | Watch mode compilation |
-| `pnpm test` | Run Jest tests |
-| `pnpm lint` | Run ESLint across the project |
-| `pnpm cdk diff --all` | Preview infrastructure changes |
-| `pnpm cdk synth` | Generate CloudFormation templates |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
+
+Terraform checks, from the repo root:
+
+| Command | Description |
+|---------|-------------|
+| `terraform fmt -recursive` | Format every root and module |
+| `terraform -chdir=<dir> test` | `terraform test` against a mocked AWS provider, no credentials needed (after `init -backend=false`). Each root and module has suites |
+| `tflint --recursive --config "$PWD/.tflint.hcl"` | Lint with the AWS ruleset |
+| `trivy config terraform/` | Security scan. Accepted findings, each with a reason, are in `.trivyignore` |
 
 ## CI/CD
 
-GitHub Actions workflow on `.github/workflows/deploy.yml`:
+One workflow, [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml):
 
-- **PRs to main:** runs `cdk diff`, which should stay empty
-- **Push to main:** nothing deploys. The CDK stacks are frozen until the cutover deletes them, so never run `cdk deploy`. Their last deploy retained everything Terraform adopts (#318). Terraform applies on `main` after the cutover
+- **Pull requests to `main`:** `pnpm typecheck`, `build`, `test` and `lint`, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` and `trivy config`. Then a `terraform/prod` plan through the `akli-infrastructure-plan` role (read-only), posted as one PR comment that is updated on each push. Dependabot PRs get every check but no plan, since they can't assume roles.
+- **Push to `main`:** build, test, then `terraform plan -out` and `terraform apply` of that plan on `terraform/prod` through the `akli-infrastructure-apply` role. There is no approval step.
+- **Manual:** `workflow_dispatch` from `main` runs the same apply.
 
-One IAM user with credentials stored in Secrets Manager, used by CI for `cdk diff` until the cutover deletes it:
-- `cdk-github-actions`
+`bootstrap` is never applied by CI, because the roles it creates are the ones CI assumes. Dependabot opens weekly updates for npm, GitHub Actions and the Terraform providers.
 
-A GitHub OIDC provider (`token.actions.githubusercontent.com`) and per-app IAM roles let `personal-website`, `pokedex`, `sand-box`, `akli-ui` (Storybook), and `paper-plane` deploy without long-lived static credentials — each role trusts only its own repo on `main` and can only touch its own S3 bucket:
-- `personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`, `paper-plane-deploy`
-
-Each app's dedicated distribution (`PokedexSiteStack`/`SandboxSiteStack`/`StorybookSiteStack`/`PaperPlaneSiteStack`) serves its own dedicated bucket (`PokedexBucket`/`SandboxBucket`/`StorybookBucket`/`PaperPlaneBucket`) root, so each OIDC deploy role only ever needs access to its own bucket. The legacy shared `github-actions-deploy` IAM user and its static-key credential, used before this OIDC migration, have been removed.
+The app repos (`personal-website`, `pokedex`, `sand-box`, `akli-ui`, `paper-plane`) deploy themselves through Deploy Roles (`personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`, `paper-plane-deploy`). Each trusts only its own repo on `main` and reaches only its own bucket and distribution; personal-website's can also update the SSR function's code. Terraform owns the SSR function's configuration and ignores its code.
 
 ## Paper Plane releases
 
@@ -131,12 +142,13 @@ The top list is cached at the edge for 30 s, so a deleted or renamed entry can s
 
 ## Tags
 
-All resources are tagged with:
+The provider's `default_tags` put these on every resource:
 
 | Tag | Value |
 |-----|-------|
 | Owner | Akli |
 | CostCenter | Website |
-| Project | akli-website |
 | Environment | production |
-| ManagedBy | CDK |
+| ManagedBy | Terraform |
+
+Each service file adds `Project`: `akli-website`, `akli-<app>` for App Sites, `akli-images`, `akli-api`, `pokedex`, `auth`, `recipes` or `paper-plane`.

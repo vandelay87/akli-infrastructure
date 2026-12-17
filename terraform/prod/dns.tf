@@ -3,7 +3,7 @@
 resource "aws_route53_zone" "akli_dev" {
   name = local.domain
 
-  # CDK set no comment. Without this the provider's default, "Managed by
+  # The adopted zone has no comment. Without this the provider's default, "Managed by
   # Terraform", would show as a change on every plan.
   comment = ""
 

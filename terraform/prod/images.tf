@@ -133,7 +133,7 @@ resource "aws_cloudfront_distribution" "images" {
     }
   }
 
-  # A list, not a map, to keep CDK's order; the patterns don't overlap.
+  # A list, not a map, to keep the adopted order; the patterns don't overlap.
   dynamic "ordered_cache_behavior" {
     for_each = [
       { path = "recipes/*", origin = local.images_origin_ids.recipe_images },

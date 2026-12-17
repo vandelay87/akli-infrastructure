@@ -1,25 +1,32 @@
 name: Terraform
 
-# Runs beside the CDK workflow until the cutover (spec 0001). Pull requests get
-# every check and a plan comment. There is no apply yet.
+# Pull requests get every check and a plan comment. Pushes to main, and manual
+# runs from main, apply terraform/prod with no approval step.
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write # OIDC for the plan role
-  pull-requests: write # the plan comment
+  id-token: write # OIDC for the plan and apply roles
 
-# One plan per PR at a time. Don't cancel a running plan, because it holds the
-# state lock.
+# One run per PR, and one apply at a time. Don't cancel a running plan or
+# apply, because it holds the state lock.
 concurrency:
-  group: terraform-${{ github.event.pull_request.number }}
+  group: terraform-${{ github.event.pull_request.number || 'apply' }}
   cancel-in-progress: false
 
 jobs:
   check-and-plan:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC for the plan role
+      pull-requests: write # the plan comment
     env:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
@@ -44,6 +51,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
 
       - name: Build
         run: pnpm build
@@ -173,3 +183,69 @@ jobs:
       - name: Fail if plan failed
         if: steps.plan.outcome == 'failure'
         run: exit 1
+
+  # The apply role trusts only refs/heads/main, so a manual run from another
+  # branch is skipped rather than left to fail at credentials. The checks ran on
+  # the pull request; the build and tests run again because the zips are built
+  # here, from this commit.
+  apply:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        # version comes from the "packageManager" field in package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+          cache-dependency-path: '**/pnpm-lock.yaml'
+
+      # Frozen: prod is built from exactly the lockfile that was reviewed.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test
+
+      - name: Read Terraform version
+        id: tf-version
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ steps.tf-version.outputs.version }}
+          terraform_wrapper: false
+
+      # The repo is public: keep the account ID out of the run log.
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: eu-west-2
+          mask-aws-account-id: true
+
+      # Plan to a file and apply exactly that plan, so what runs is what the
+      # log shows.
+      - name: Terraform plan (prod)
+        working-directory: terraform/prod
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          terraform init -no-color -backend-config="bucket=akli-terraform-state-$account" >/dev/null
+          terraform plan -no-color -lock-timeout=5m -out=prod.tfplan
+
+      - name: Terraform apply (prod)
+        working-directory: terraform/prod
+        run: terraform apply -no-color -lock-timeout=5m prod.tfplan

@@ -6,6 +6,8 @@
 
 locals {
   paper_plane_tags = { Project = "paper-plane" }
+
+  paper_plane_origin_secret_name = "paper-plane/origin-verify"
 }
 
 # --- Adopted: the leaderboard ---
@@ -105,7 +107,7 @@ resource "aws_dynamodb_table" "paper_plane_rate_limits" {
 # api.akli.dev (see functions/paper-plane/paper-plane-origin.ts). Secrets
 # Manager generated the value; Terraform leaves it alone.
 resource "aws_secretsmanager_secret" "paper_plane_origin" {
-  name        = "paper-plane/origin-verify"
+  name        = local.paper_plane_origin_secret_name
   description = "Origin header value CloudFront sends to the Paper Plane API"
 
   tags = local.paper_plane_tags
@@ -182,12 +184,11 @@ module "paper_plane_rescore" {
   tags = local.paper_plane_tags
 }
 
-# Replaces CDK's Trigger. A new pin or new rescore code replaces this resource,
-# which invokes the rescore once, after the table and the new handler are in
-# place. The first apply invokes it too, which is harmless: entries already on
-# the pinned physics are left alone. A failed rescore fails the apply, and
-# there is no rollback: the new handler stays live and applying again finishes
-# the job.
+# A new pin or new rescore code replaces this resource, which invokes the
+# rescore once, after the table and the new handler are in place. Entries
+# already on the pinned physics are left alone, so a rerun is harmless. A
+# failed rescore fails the apply, and there is no rollback: the new handler
+# stays live and applying again finishes the job.
 resource "aws_lambda_invocation" "paper_plane_rescore" {
   function_name = module.paper_plane_rescore.function_name
   input         = jsonencode({})

@@ -1,5 +1,5 @@
-# Accepted `trivy config terraform/` findings. Each matches what akli.dev runs
-# today under CDK; changing it is out of scope for the Terraform migration
+# Accepted `trivy config terraform/` findings. Each matches what akli.dev ran
+# before the Terraform migration; changing it was out of scope for it
 # (spec 0001). Remove a line when its finding is fixed.
 
 # CloudFront without WAF. Every hostname is static or behind a throttled API

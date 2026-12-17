@@ -1,13 +1,6 @@
-*.js
-!jest.config.js
-*.d.ts
 node_modules
-dist
+functions/dist/
 .env
-
-# CDK asset staging directory
-.cdk.staging
-cdk.out
 
 # Editor directories and files
 .vscode/*
@@ -30,5 +23,5 @@ cdk.out
 *_override.tf
 crash.log
 
-# Cutover wizard state (scripts/cutover.sh)
+# Local state left by the one-off cutover (spec 0001); may hold secrets
 .cutover/
