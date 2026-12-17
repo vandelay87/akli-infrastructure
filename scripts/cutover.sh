@@ -486,16 +486,19 @@ confirm "Is that the akli.dev account, with admin rights?" || fail "Switch AWS c
 [[ "$(_existing ACCOUNT)" == "$ACCOUNT" ]] || fail "This state file belongs to another account ($STATE_DIR/state.env)."
 if grep -rqsE '^[[:space:]]*run:.*cdk deploy' .github/workflows; then fail "A workflow still runs cdk deploy: land #318 first."; fi
 ok "no workflow here runs cdk deploy"
+# Only the deploy workflow matters: other workflows (CI, Dependabot) never touch
+# AWS, and GitHub can leave a ghost of one listed as queued for weeks.
 busy=0
 for repo in "${APP_REPOS[@]}"; do
+  wf=$(repo_workflow "$repo")
   for status in in_progress queued; do
-    ids=$(gh run list -R "$GH_OWNER/$repo" --status "$status" --limit 1 --json databaseId --jq '.[].databaseId') \
+    ids=$(gh run list -R "$GH_OWNER/$repo" --workflow "$wf" --status "$status" --limit 1 --json databaseId --jq '.[].databaseId') \
       || fail "gh couldn't list $repo's runs."
-    if [[ -n "$ids" ]]; then bad "$repo has a run $status"; busy=1; fi
+    if [[ -n "$ids" ]]; then bad "$repo has a $wf run $status"; busy=1; fi
   done
 done
-(( busy )) && fail "Let the app repos' runs finish first."
-ok "no app repo has a run in flight"
+(( busy )) && fail "Let the app repos' deploys finish first."
+ok "no app repo has a deploy in flight"
 pause
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
