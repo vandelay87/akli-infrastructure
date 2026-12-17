@@ -197,9 +197,10 @@ resource "aws_lambda_invocation" "paper_plane_rescore" {
     rescore_zip  = filebase64sha256(local.paper_plane_rescore_zip)
   }
 
-  # The whole rescore module, so its role's policy is in place before it runs.
+  # The table comes first already, through the rescore function's TABLE_NAME.
+  # Nothing here refers to the handler, and `function_name` waits only for the
+  # function, not its role's policy, so both are named.
   depends_on = [
-    aws_dynamodb_table.paper_plane_entries,
     module.paper_plane_handler,
     module.paper_plane_rescore,
   ]
