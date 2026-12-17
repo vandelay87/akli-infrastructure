@@ -13,3 +13,8 @@ output "invoke_arn" {
 output "role_name" {
   value = aws_iam_role.this.name
 }
+
+output "log_retention_days" {
+  description = "How long the function's log group keeps logs."
+  value       = aws_cloudwatch_log_group.this.retention_in_days
+}
