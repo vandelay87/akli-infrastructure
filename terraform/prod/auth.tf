@@ -70,7 +70,7 @@ resource "aws_cognito_user_pool_client" "auth" {
 
   access_token_validity  = 1
   refresh_token_validity = 30
-  # Never set under CDK, so Cognito's default of 1 hour applied. The provider
+  # Never set before Terraform, so Cognito's default of 1 hour applied. The provider
   # always sends an ID token unit, so the hour is stated outright.
   id_token_validity = 1
 
@@ -200,7 +200,7 @@ module "auth_api" {
 }
 
 # --- Alarms ---
-# No actions: they show in the CloudWatch console, as they did under CDK.
+# No actions: they show in the CloudWatch console, as they did before Terraform.
 
 resource "aws_cloudwatch_metric_alarm" "auth_failed_logins" {
   alarm_name          = "auth-failed-logins"

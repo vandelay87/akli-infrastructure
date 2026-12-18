@@ -10,7 +10,8 @@ locals {
   site_bucket_name = "akli-site-${local.account_id}"
   site_bucket_arn  = "arn:aws:s3:::${local.site_bucket_name}"
 
-  # CDK's generated name, kept: personal-website deploys code to it by name.
+  # The adopted function's generated name, kept: personal-website deploys code
+  # to it by name.
   ssr_function_name = "AkliInfrastructureStack-SsrFunctionD22C6F1E-4L5yOI8lhjIC"
 
   site_origin_ids = {
@@ -150,9 +151,8 @@ data "archive_file" "ssr_stub" {
 }
 
 # Lambda changes architecture only through UpdateFunctionCode, and Terraform
-# ignores the code. So the cutover re-uploads the live code with
-# `--architectures arm64` before the first apply (spec, Cutover phase 2), and
-# this root must not be applied while the function is still on x86_64.
+# ignores the code. Changing `architectures` here therefore needs the live code
+# re-uploaded with the new `--architectures` first, or the apply fails.
 resource "aws_lambda_function" "ssr" {
   function_name = local.ssr_function_name
   description   = "SSR renderer for akli.dev; personal-website ships the code"
@@ -210,7 +210,8 @@ resource "aws_cloudfront_origin_access_control" "ssr" {
   signing_protocol                  = "sigv4"
 }
 
-# Rendered pages. Compression is left off the cache key, as CDK had it.
+# Rendered pages. Compression is left off the cache key, as it was before
+# Terraform.
 resource "aws_cloudfront_cache_policy" "ssr" {
   name        = "site-ssr-cache"
   default_ttl = 60

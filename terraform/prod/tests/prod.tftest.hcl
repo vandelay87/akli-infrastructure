@@ -3,24 +3,14 @@ mock_provider "aws" {
     target = data.aws_caller_identity.current
     values = { account_id = "123456789012" }
   }
-
-  # imports.tf looks the adopted user pool and client up by name.
-  override_data {
-    target = data.aws_cognito_user_pools.auth
-    values = { ids = ["eu-west-2_example"] }
-  }
-
-  override_data {
-    target = data.aws_cognito_user_pool_clients.auth
-    values = { client_ids = ["exampleclientid"], client_names = ["akli-auth-client"] }
-  }
 }
 
 mock_provider "aws" {
   alias = "us_east_1"
 }
 
-# Mock providers can't import, so every adopted resource is overridden instead.
+# Mocked values for the adopted resources, so the plan knows the IDs and ARNs
+# the assertions read.
 override_resource {
   target          = aws_iam_openid_connect_provider.github
   override_during = plan
@@ -604,7 +594,7 @@ override_data {
 run "deploy_roles_trust_only_their_repos_main_branch" {
   command = plan
 
-  # Carried over character for character from the CDK roles. akli-ui and
+  # Carried over character for character from the original roles. akli-ui and
   # paper-plane use GitHub's ID-embedded sub format (#253, #284).
   assert {
     condition = {

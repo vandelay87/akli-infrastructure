@@ -67,7 +67,7 @@ resource "aws_iam_role_policy" "plan" {
   })
 }
 
-# Same reach as the cdk-github-actions user it replaces. Scoping it down is a
+# Same reach as the IAM user CI used before Terraform. Scoping it down is a
 # separate initiative (spec 0001, Out of Scope).
 resource "aws_iam_role_policy_attachment" "apply_admin" {
   role       = aws_iam_role.apply.name
