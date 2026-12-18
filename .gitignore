@@ -22,6 +22,3 @@ functions/dist/
 *.tfplan
 *_override.tf
 crash.log
-
-# Local state left by the one-off cutover (spec 0001); may hold secrets
-.cutover/
