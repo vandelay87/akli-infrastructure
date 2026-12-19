@@ -34,6 +34,12 @@ jobs:
       # secrets), so its PRs stop after the offline checks. Keyed on the PR's
       # author, so a human re-run or push on a Dependabot PR doesn't plan either.
       PLAN: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
+    # The recipe persistence contract suite runs against it.
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local
+        ports:
+          - 8000:8000
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -60,6 +66,11 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      - name: Contract test
+        run: pnpm test:contract
+        env:
+          DYNAMODB_ENDPOINT: http://localhost:8000
 
       - name: Lint
         run: pnpm lint

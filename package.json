@@ -10,6 +10,7 @@
     "build": "ts-node functions/build.ts",
     "typecheck": "tsc --noEmit",
     "test": "jest",
+    "test:contract": "jest --config jest.contract.config.js",
     "lint": "eslint .",
     "paper-plane:moderate": "ts-node scripts/paper-plane-moderate.ts"
   },

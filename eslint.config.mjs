@@ -6,7 +6,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['functions/dist/**', 'coverage/**', 'node_modules/**', 'jest.config.js'] },
+  { ignores: ['functions/dist/**', 'coverage/**', 'node_modules/**', 'jest.config.js', 'jest.contract.config.js'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommended,

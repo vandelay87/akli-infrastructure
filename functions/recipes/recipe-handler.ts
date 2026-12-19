@@ -13,16 +13,17 @@ import {
   stepImageOf,
   type RecipeImage,
 } from './recipe-image'
+import { recipeFromRow, type Recipe } from './recipe-persistence'
+import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
+import { createRecipeStore, type RecipeStore } from './recipe-store'
 import {
+  docClient,
   getRecipeById,
   queryRecipeIdsBySlug,
-  queryRecipesByStatus,
-  queryRecipesByAuthor,
-  scanRecipes,
   putRecipe,
   updateRecipe,
   deleteRecipe,
-} from './recipe-store'
+} from './recipe-table'
 
 const s3Client = new S3Client({})
 
@@ -67,15 +68,6 @@ function isAdmin(event: APIGatewayProxyEventV2): boolean {
   return Array.isArray(groups) && groups.includes('admin')
 }
 
-function tagsToArray(tags: unknown): string[] {
-  if (tags instanceof Set) return Array.from(tags) as string[]
-  if (Array.isArray(tags)) return tags as string[]
-  if (tags && typeof tags === 'object' && 'wrapperName' in tags && 'values' in tags) {
-    return (tags as { values: string[] }).values
-  }
-  return []
-}
-
 const SLUG_LOCKED_RESPONSE = {
   error: 'slug_locked',
   message: 'Cannot change slug after images have been uploaded. Delete uploaded images first.',
@@ -96,187 +88,109 @@ function slugOf(item: Record<string, unknown>): string | undefined {
   return typeof item.slug === 'string' ? item.slug : undefined
 }
 
-function composeImageProcessedAt<T extends Record<string, unknown>>(item: T): Omit<T, 'imageStatus'> {
-  const imageStatus = imageStatusOf(item)
-  const slug = slugOf(item)
-  const coverImage = item.coverImage as Record<string, unknown> | undefined
-
-  const coverDerivedKey = slug ? processedKey(coverImageOf(slug)) : undefined
-  const coverProcessedAt = coverDerivedKey ? imageStatus[coverDerivedKey] : undefined
-
-  const steps = Array.isArray(item.steps)
-    ? item.steps.map((step) => {
-        const s = step as { stepId?: unknown; image?: Record<string, unknown> }
-        if (!slug || typeof s.stepId !== 'string' || !s.image) return step
-        const stepDerivedKey = processedKey(stepImageOf(slug, s.stepId))
-        const processedAt = imageStatus[stepDerivedKey]
-        return processedAt !== undefined
-          ? { ...(step as object), image: { ...s.image, processedAt } }
-          : step
-      })
-    : item.steps
-
-  const nextCover = coverImage && coverProcessedAt !== undefined
-    ? { ...coverImage, processedAt: coverProcessedAt }
-    : coverImage
-  const { imageStatus: _stripped, ...rest } = item
-  return { ...rest, coverImage: nextCover, steps } as Omit<T, 'imageStatus'>
+function convertRecipeTags(recipe: Record<string, unknown>): Recipe {
+  return recipeFromRow(recipe)
 }
 
-function convertRecipeTags(recipe: Record<string, unknown>): Record<string, unknown> {
-  return composeImageProcessedAt({ ...recipe, tags: tagsToArray(recipe.tags) })
-}
-
-function lightweightRecipe(recipe: Record<string, unknown>): Record<string, unknown> {
-  const composed = composeImageProcessedAt(recipe)
+function lightweightRecipe(recipe: Recipe): Record<string, unknown> {
   return {
-    id: composed.id,
-    title: composed.title,
-    slug: composed.slug,
-    coverImage: composed.coverImage,
-    tags: tagsToArray(composed.tags),
-    prepTime: composed.prepTime,
-    cookTime: composed.cookTime,
-    servings: composed.servings,
-    createdAt: composed.createdAt,
+    id: recipe.id,
+    title: recipe.title,
+    slug: recipe.slug,
+    coverImage: recipe.coverImage,
+    tags: recipe.tags,
+    prepTime: recipe.prepTime,
+    cookTime: recipe.cookTime,
+    servings: recipe.servings,
+    createdAt: recipe.createdAt,
   }
 }
 
-function lightweightAdminRecipe(recipe: Record<string, unknown>): Record<string, unknown> {
-  const composed = composeImageProcessedAt(recipe)
-  return {
-    id: composed.id,
-    title: composed.title,
-    slug: composed.slug,
-    coverImage: composed.coverImage,
-    tags: tagsToArray(composed.tags),
-    prepTime: composed.prepTime,
-    cookTime: composed.cookTime,
-    servings: composed.servings,
-    createdAt: composed.createdAt,
-    status: composed.status,
-    updatedAt: composed.updatedAt,
-  }
+function lightweightAdminRecipe(recipe: Recipe): Record<string, unknown> {
+  return { ...lightweightRecipe(recipe), status: recipe.status, updatedAt: recipe.updatedAt }
 }
 
-export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  try {
-    switch (event.routeKey) {
-      case 'GET /recipes/tags':
-        return await handleListTags()
-      case 'GET /recipes':
-        return await handleListPublished()
-      case 'GET /recipes/admin':
-        return await handleListForAdmin(event)
-      case 'GET /recipes/admin/{id}':
-        return await handleGetAdminRecipeById(event)
-      case 'GET /recipes/{slug}':
-        return await handleGetBySlug(event)
-      case 'GET /me/recipes':
-        return await handleListUserRecipes(event)
-      case 'POST /recipes/drafts':
-        return await handleCreateDraft(event)
-      case 'PATCH /recipes/{id}':
-        return await handleUpdateRecipe(event)
-      case 'PATCH /recipes/{id}/publish':
-        return await handlePublish(event)
-      case 'PATCH /recipes/{id}/unpublish':
-        return await handleUnpublish(event)
-      case 'DELETE /recipes/{id}':
-        return await handleDeleteRecipe(event)
-      default:
-        return json(404, { error: 'Not found' })
-    }
-  } catch {
-    return json(500, { error: 'Internal server error' })
-  }
-}
-
-async function handleListTags(): Promise<APIGatewayProxyStructuredResultV2> {
-  const items = await scanRecipes({
-    FilterExpression: '#status = :status',
-    ExpressionAttributeNames: { '#status': 'status' },
-    ExpressionAttributeValues: { ':status': PUBLISHED },
-    ProjectionExpression: 'tags',
-  })
-
-  const countMap: Record<string, number> = {}
-  for (const item of items) {
-    const tags = tagsToArray(item.tags)
-    for (const tag of tags) {
-      countMap[tag] = (countMap[tag] ?? 0) + 1
+export function createRecipeHandler(store: RecipeStore) {
+  return async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+    try {
+      return await route(store, event)
+    } catch {
+      return json(500, { error: 'Internal server error' })
     }
   }
-
-  const sorted = Object.entries(countMap)
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => a.tag.localeCompare(b.tag))
-
-  return json(200, sorted)
 }
 
-async function handleListPublished(): Promise<APIGatewayProxyStructuredResultV2> {
-  const items = await queryRecipesByStatus(PUBLISHED)
+export const handler = createRecipeHandler(
+  createRecipeStore({
+    persistence: createDynamoRecipePersistence({ client: docClient, tableName: process.env.TABLE_NAME ?? '' }),
+    clock: () => new Date(),
+  }),
+)
 
-  const recipes = items.map((item) => lightweightRecipe(item))
-  return json(200, recipes)
+async function route(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+  switch (event.routeKey) {
+    case 'GET /recipes/tags':
+      return json(200, await store.tagCounts())
+    case 'GET /recipes':
+      return json(200, (await store.listPublished()).map(lightweightRecipe))
+    case 'GET /recipes/admin':
+      return await handleListForAdmin(store, event)
+    case 'GET /recipes/admin/{id}':
+      return await handleGetAdminRecipeById(store, event)
+    case 'GET /recipes/{slug}':
+      return await handleGetBySlug(store, event)
+    case 'GET /me/recipes':
+      return await handleListUserRecipes(store, event)
+    case 'POST /recipes/drafts':
+      return await handleCreateDraft(event)
+    case 'PATCH /recipes/{id}':
+      return await handleUpdateRecipe(event)
+    case 'PATCH /recipes/{id}/publish':
+      return await handlePublish(event)
+    case 'PATCH /recipes/{id}/unpublish':
+      return await handleUnpublish(event)
+    case 'DELETE /recipes/{id}':
+      return await handleDeleteRecipe(event)
+    default:
+      return json(404, { error: 'Not found' })
+  }
 }
 
-async function handleListForAdmin(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleListForAdmin(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   if (!decodeJwt(event)) return json(401, { error: 'Unauthorised' })
   if (!isAdmin(event)) return json(403, { error: 'Forbidden' })
 
-  const [published, drafts] = await Promise.all([queryRecipesByStatus(PUBLISHED), queryRecipesByStatus(DRAFT)])
-
-  const nowSeconds = Math.floor(Date.now() / 1000)
-  const merged = [...published, ...drafts]
-  const live = merged.filter((item) => typeof item.ttl !== 'number' || item.ttl > nowSeconds)
-
-  return json(200, live.map(lightweightAdminRecipe))
+  return json(200, (await store.listForAdmin()).map(lightweightAdminRecipe))
 }
 
-async function handleGetAdminRecipeById(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleGetAdminRecipeById(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   if (!decodeJwt(event)) return json(401, { error: 'Unauthorised' })
   if (!isAdmin(event)) return json(403, { error: 'Forbidden' })
 
   const id = event.pathParameters?.id
   if (!id) return json(400, { error: 'id is required' })
 
-  const item = await getRecipeById(id)
-  if (!item) return json(404, { error: 'Recipe not found' })
+  const result = await store.getById(id)
+  if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  return json(200, convertRecipeTags(item))
+  return json(200, result.recipe)
 }
 
-async function handleGetBySlug(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleGetBySlug(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const slug = event.pathParameters?.slug
   if (!slug) return json(400, { error: 'slug is required' })
 
-  const items = await scanRecipes({
-    FilterExpression: 'slug = :slug',
-    ExpressionAttributeValues: { ':slug': slug },
-  })
+  const result = await store.getPublishedBySlug(slug)
+  if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  if (items.length === 0) {
-    return json(404, { error: 'Recipe not found' })
-  }
-
-  const recipe = items[0]
-  if (recipe.status !== PUBLISHED) {
-    return json(404, { error: 'Recipe not found' })
-  }
-
-  return json(200, convertRecipeTags(recipe))
+  return json(200, result.recipe)
 }
 
-async function handleListUserRecipes(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleListUserRecipes(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const payload = decodeJwt(event)
   if (!payload) return json(401, { error: 'Unauthorised' })
 
-  const items = await queryRecipesByAuthor(payload.sub)
-
-  const recipes = items.map((item) => convertRecipeTags(item))
-  return json(200, recipes)
+  return json(200, await store.listByAuthor(payload.sub))
 }
 
 async function handleCreateDraft(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {

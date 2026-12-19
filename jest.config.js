@@ -2,6 +2,7 @@ module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/test', '<rootDir>/functions'],
   testMatch: ['**/*.test.ts'],
+  testPathIgnorePatterns: ['/node_modules/', '\\.contract\\.test\\.ts$'],
   // @akli-dev/paper-plane is ESM-only and exports only an `import` condition,
   // which Jest's CommonJS resolver skips: point it at the entry file and
   // compile the package's JavaScript to CommonJS like our own code.

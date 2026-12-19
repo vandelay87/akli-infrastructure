@@ -77,7 +77,8 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 | Command | Description |
 |---------|-------------|
 | `pnpm build` | Bundle each function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64; `sharp`'s linux-arm64 binary goes in the resizer's zip) |
-| `pnpm test` | Run the Jest tests (handlers, the build, scripts) |
+| `pnpm test` | Run the Jest tests (handlers, the build, scripts). Needs no Docker |
+| `pnpm test:contract` | Run the recipe persistence contract suite against both adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
 | `pnpm lint` | Run ESLint |
 | `pnpm typecheck` | Type-check the TypeScript |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
@@ -95,7 +96,7 @@ Terraform checks, from the repo root:
 
 One workflow, [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml):
 
-- **Pull requests to `main`:** `pnpm typecheck`, `build`, `test` and `lint`, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` and `trivy config`. Then a `terraform/prod` plan through the `akli-infrastructure-plan` role (read-only), posted as one PR comment that is updated on each push. Dependabot PRs get every check but no plan, since they can't assume roles.
+- **Pull requests to `main`:** `pnpm typecheck`, `build`, `test`, `test:contract` (against a DynamoDB Local service container) and `lint`, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` and `trivy config`. Then a `terraform/prod` plan through the `akli-infrastructure-plan` role (read-only), posted as one PR comment that is updated on each push. Dependabot PRs get every check but no plan, since they can't assume roles.
 - **Push to `main`:** build, test, then `terraform plan -out` and `terraform apply` of that plan on `terraform/prod` through the `akli-infrastructure-apply` role. There is no approval step.
 - **Manual:** `workflow_dispatch` from `main` runs the same apply.
 
