@@ -4,6 +4,9 @@ import {
   variantKeys,
   processedPrefix,
   parseUploadKey,
+  coverImageOf,
+  stepImageOf,
+  VARIANTS,
   isValidSlug,
   isValidStepId,
   RESERVED_SLUGS,
@@ -11,8 +14,15 @@ import {
 } from './recipe-image'
 
 const STEP_ID = '9d904a59-e83f-43b8-9f40-fbdb3008974c'
-const cover: RecipeImage = { slug: 'beans-on-toast', slot: { kind: 'cover' } }
-const step: RecipeImage = { slug: 'beans-on-toast', slot: { kind: 'step', stepId: STEP_ID } }
+const cover = coverImageOf('beans-on-toast')
+const step = stepImageOf('beans-on-toast', STEP_ID)
+
+describe('recipe images', () => {
+  it('names a cover image and a step image by slug and Slot', () => {
+    expect(cover).toEqual<RecipeImage>({ slug: 'beans-on-toast', slot: { kind: 'cover' } })
+    expect(step).toEqual<RecipeImage>({ slug: 'beans-on-toast', slot: { kind: 'step', stepId: STEP_ID } })
+  })
+})
 
 describe('recipe image keys', () => {
   it('names a cover image upload, processed and variant keys', () => {
@@ -35,8 +45,14 @@ describe('recipe image keys', () => {
     })
   })
 
-  it('keeps the variant URL scheme personal-website reads: recipes/<slug>/<slot>-<variant>.webp', () => {
-    expect(variantKeys(cover).medium).toBe('recipes/beans-on-toast/cover-medium.webp')
+  it("matches every URL personal-website's recipeImageUrl builds: recipes/<slug>/<slot>-<variant>.webp", () => {
+    const personalWebsitePath = (slug: string, imageType: string, variant: string) =>
+      `recipes/${slug}/${imageType}-${variant}.webp`
+
+    for (const variant of VARIANTS) {
+      expect(variantKeys(cover)[variant]).toBe(personalWebsitePath('beans-on-toast', 'cover', variant))
+      expect(variantKeys(step)[variant]).toBe(personalWebsitePath('beans-on-toast', `step-${STEP_ID}`, variant))
+    }
   })
 
   it('names the prefix that holds every processed image of a recipe', () => {
@@ -105,6 +121,7 @@ describe('parseUploadKey', () => {
   it('reads back the cover and step images their upload keys were built from', () => {
     expect(parseUploadKey('uploads/recipes/beans-on-toast/cover')).toEqual(cover)
     expect(parseUploadKey(`uploads/recipes/beans-on-toast/step-${STEP_ID}`)).toEqual(step)
+    expect(parseUploadKey(uploadKey(cover))).toEqual(cover)
     expect(parseUploadKey(uploadKey(step))).toEqual(step)
   })
 

@@ -9,6 +9,10 @@ export interface RecipeImage {
   readonly slot: Slot
 }
 
+export const coverImageOf = (slug: string): RecipeImage => ({ slug, slot: { kind: 'cover' } })
+
+export const stepImageOf = (slug: string, stepId: string): RecipeImage => ({ slug, slot: { kind: 'step', stepId } })
+
 const UPLOAD_PREFIX = 'uploads/recipes/'
 const PROCESSED_PREFIX = 'recipes/'
 const STEP_SLOT_PREFIX = 'step-'
@@ -23,11 +27,7 @@ export const processedKey = (image: RecipeImage): string => `${processedPrefix(i
 
 export const variantKeys = (image: RecipeImage): Record<Variant, string> => {
   const base = processedKey(image)
-  return {
-    thumb: `${base}-thumb.webp`,
-    medium: `${base}-medium.webp`,
-    full: `${base}-full.webp`,
-  }
+  return Object.fromEntries(VARIANTS.map((variant) => [variant, `${base}-${variant}.webp`])) as Record<Variant, string>
 }
 
 export const RESERVED_SLUGS: readonly string[] = ['new', 'admin', 'drafts', 'images']
@@ -58,8 +58,8 @@ export function parseUploadKey(key: string): RecipeImage | undefined {
   if (!key.startsWith(UPLOAD_PREFIX)) return undefined
   const segments = key.slice(UPLOAD_PREFIX.length).split('/')
   if (segments.length !== 2) return undefined
-  const [slug, slotName] = segments
+  const [slug, slotSegment] = segments
   if (!isValidSlug(slug)) return undefined
-  const slot = parseSlot(slotName)
+  const slot = parseSlot(slotSegment)
   return slot ? { slug, slot } : undefined
 }

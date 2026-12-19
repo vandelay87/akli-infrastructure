@@ -9,6 +9,8 @@ import {
   processedKey,
   processedPrefix,
   variantKeys,
+  coverImageOf,
+  stepImageOf,
   type RecipeImage,
 } from './recipe-image'
 import {
@@ -99,14 +101,14 @@ function composeImageProcessedAt<T extends Record<string, unknown>>(item: T): Om
   const slug = slugOf(item)
   const coverImage = item.coverImage as Record<string, unknown> | undefined
 
-  const coverDerivedKey = slug ? processedKey({ slug, slot: { kind: 'cover' } }) : undefined
+  const coverDerivedKey = slug ? processedKey(coverImageOf(slug)) : undefined
   const coverProcessedAt = coverDerivedKey ? imageStatus[coverDerivedKey] : undefined
 
   const steps = Array.isArray(item.steps)
     ? item.steps.map((step) => {
         const s = step as { stepId?: unknown; image?: Record<string, unknown> }
         if (!slug || typeof s.stepId !== 'string' || !s.image) return step
-        const stepDerivedKey = processedKey({ slug, slot: { kind: 'step', stepId: s.stepId } })
+        const stepDerivedKey = processedKey(stepImageOf(slug, s.stepId))
         const processedAt = imageStatus[stepDerivedKey]
         return processedAt !== undefined
           ? { ...(step as object), image: { ...s.image, processedAt } }
@@ -330,7 +332,7 @@ function droppedImages(oldItem: Record<string, unknown>, updates: Record<string,
     const newCover = updates.coverImage
     const coverRemoved = newCover === null || newCover === undefined
     if (coverRemoved) {
-      dropped.push({ slug, slot: { kind: 'cover' } })
+      dropped.push(coverImageOf(slug))
     }
   }
 
@@ -344,7 +346,7 @@ function droppedImages(oldItem: Record<string, unknown>, updates: Record<string,
     for (const oldStep of oldSteps) {
       const oldStepId = typeof oldStep.stepId === 'string' ? oldStep.stepId : undefined
       if (!oldStepId || newStepIds.has(oldStepId)) continue
-      dropped.push({ slug, slot: { kind: 'step', stepId: oldStepId } })
+      dropped.push(stepImageOf(slug, oldStepId))
     }
   }
 
@@ -548,7 +550,7 @@ function validatePublishInput(item: Record<string, unknown>): PublishErrors {
   const coverAlt = coverImage?.alt
   if (typeof coverAlt !== 'string' || coverAlt.trim().length === 0) {
     coverErrors.alt = 'coverImage.alt is required'
-  } else if (slug && imageStatus[processedKey({ slug, slot: { kind: 'cover' } })] === undefined) {
+  } else if (slug && imageStatus[processedKey(coverImageOf(slug))] === undefined) {
     coverErrors.processedAt = 'Cover image still processing'
   }
 
@@ -578,7 +580,7 @@ function validatePublishInput(item: Record<string, unknown>): PublishErrors {
       for (const step of steps) {
         const typedStep = step as { order?: unknown; stepId?: unknown; image?: unknown }
         if (!typedStep.image || typeof typedStep.stepId !== 'string') continue
-        const stepKey = processedKey({ slug, slot: { kind: 'step', stepId: typedStep.stepId } })
+        const stepKey = processedKey(stepImageOf(slug, typedStep.stepId))
         if (imageStatus[stepKey] !== undefined) continue
         const order = typeof typedStep.order === 'number' ? typedStep.order : 0
         stepImageErrors.push({ order, processedAt: 'Step image still processing' })
