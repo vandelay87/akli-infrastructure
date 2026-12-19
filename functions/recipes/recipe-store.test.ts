@@ -1,3 +1,4 @@
+import { coverImageOf, stepImageOf } from './recipe-image'
 import type { RecipeRow } from './recipe-persistence'
 import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
 import { createRecipeStore } from './recipe-store'
@@ -349,6 +350,275 @@ describe('Recipe store lifecycle', () => {
       expect(await store.delete('missing')).toEqual({ outcome: 'not_found' })
       expect(await persistence.getById('recipe-1')).toBeDefined()
       expect(persistence.slugsWithImagesRemoved).toEqual([])
+    })
+  })
+})
+
+describe('Recipe store edits', () => {
+  const stepA = 'a0000000-0000-4000-8000-00000000000a'
+  const stepB = 'a0000000-0000-4000-8000-00000000000b'
+
+  describe('editable fields', () => {
+    it('saves every editable field and stamps updatedAt', async () => {
+      const store = storeWith(draft())
+      const edit = {
+        title: 'Lamb Shoulder Ragu',
+        intro: 'Slow and rich.',
+        prepTime: 20,
+        cookTime: 240,
+        servings: 4,
+        tags: ['Italian', 'Slow Cook'],
+        ingredients: [{ item: 'lamb shoulder', quantity: '1', unit: 'kg' }],
+        steps: [{ stepId: stepA, order: 1, text: 'Sear.' }],
+        coverImage: { alt: 'A bowl of ragu' },
+      }
+
+      const result = await store.patch('recipe-1', edit)
+
+      expect(result).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ ...edit, updatedAt: NOW.toISOString() }) })
+      expect(await store.getById('recipe-1')).toEqual({ outcome: 'ok', recipe: expect.objectContaining(edit) })
+    })
+
+    it('ignores fields that are not editable, including the status the editor sends', async () => {
+      const store = storeWith(draft({ coverImage: { alt: 'cover' }, imageStatus: {} }))
+
+      const result = await store.patch('recipe-1', {
+        title: 'Renamed',
+        status: 'published',
+        imageStatus: { 'recipes/lamb-ragu/cover': 1 },
+        authorId: 'someone-else',
+        ttl: 1,
+        createdAt: '2000-01-01T00:00:00Z',
+        id: 'other-id',
+      })
+
+      expect(result).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({
+          id: 'recipe-1',
+          title: 'Renamed',
+          status: 'draft',
+          authorId: 'author-1',
+          createdAt: '2026-04-08T12:00:00Z',
+          coverImage: { alt: 'cover' },
+        }),
+      })
+      expect(await store.getById('other-id')).toEqual({ outcome: 'not_found' })
+    })
+
+    it.each<[string, unknown]>([
+      ['title', 42],
+      ['intro', ['not', 'text']],
+      ['prepTime', '20'],
+      ['cookTime', {}],
+      ['servings', '4'],
+      ['tags', 'Italian'],
+      ['tags', ['Italian', 7]],
+      ['ingredients', 'lamb'],
+      ['steps', { stepId: stepA }],
+      ['steps', ['Sear.']],
+      ['coverImage', 'cover.jpg'],
+      ['coverImage', ['cover']],
+      ['slug', 12],
+    ])('returns invalid_field for a wrong-typed %s, saving nothing', async (field, value) => {
+      const store = storeWith(draft())
+
+      expect(await store.patch('recipe-1', { title: 'Renamed', [field]: value })).toEqual({ outcome: 'invalid_field', code: 'invalid_field', field })
+      expect(await store.getById('recipe-1')).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ title: 'Lamb Ragu' }) })
+    })
+
+    it('accepts null to remove a cover image', async () => {
+      const store = storeWith(draft({ coverImage: { alt: 'cover' } }))
+
+      expect(await store.patch('recipe-1', { coverImage: null })).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ coverImage: null }) })
+    })
+
+    it('strips a client-supplied processedAt from the cover and step images', async () => {
+      const store = storeWith(draft())
+
+      const result = await store.patch('recipe-1', {
+        coverImage: { alt: 'cover', processedAt: 1 },
+        steps: [{ stepId: stepA, text: 'Sear.', image: { alt: 'seared', processedAt: 1 } }],
+      })
+
+      expect(result).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ coverImage: { alt: 'cover' }, steps: [{ stepId: stepA, text: 'Sear.', image: { alt: 'seared' } }] }),
+      })
+    })
+
+    it.each<[string, unknown[], string]>([
+      ['a step with no stepId', [{ text: 'Sear.' }], 'invalid_stepId'],
+      ['a stepId that is not a UUID', [{ stepId: 'step-1', text: 'Sear.' }], 'invalid_stepId'],
+      ['two steps sharing a stepId', [{ stepId: stepA }, { stepId: stepA }], 'duplicate_stepId'],
+    ])('refuses %s', async (_, steps, code) => {
+      expect(await storeWith(draft()).patch('recipe-1', { steps })).toEqual({ outcome: 'invalid_field', code, field: 'steps' })
+    })
+  })
+
+  describe('changing the slug', () => {
+    const coverKey = 'recipes/lamb-ragu/cover'
+
+    it('moves the recipe to a free slug', async () => {
+      const store = storeWith(row({ imageStatus: {} }))
+
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ slug: 'lamb-shoulder-ragu' }),
+      })
+      expect(await store.getPublishedBySlug('lamb-shoulder-ragu')).toEqual(expect.objectContaining({ outcome: 'ok' }))
+      expect(await store.getPublishedBySlug('lamb-ragu')).toEqual({ outcome: 'not_found' })
+    })
+
+    it('returns invalid_slug for a slug that breaks the slug rules', async () => {
+      expect(await storeWith(row()).patch('recipe-1', { slug: 'Not A Slug' })).toEqual({ outcome: 'invalid_field', code: 'invalid_slug', field: 'slug' })
+    })
+
+    it('accepts the current slug while the Slug Lock holds', async () => {
+      const store = storeWith(row({ coverImage: { alt: 'cover' }, imageStatus: { [coverKey]: 100 } }))
+
+      expect(await store.patch('recipe-1', { slug: 'lamb-ragu', title: 'Renamed' })).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ slug: 'lamb-ragu', title: 'Renamed' }),
+      })
+    })
+
+    it('returns slug_taken for a slug a live recipe holds, saving nothing', async () => {
+      const store = storeWith(row(), draft({ id: 'recipe-2', slug: 'beans-on-toast' }))
+
+      expect(await store.patch('recipe-1', { slug: 'beans-on-toast', title: 'Renamed' })).toEqual({ outcome: 'slug_taken' })
+      expect(await store.getById('recipe-1')).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ slug: 'lamb-ragu', title: 'Lamb Ragu' }) })
+    })
+
+    it('claims a slug held only by an expired Draft', async () => {
+      const { store, persistence } = setup(row({ imageStatus: {} }), expiredDraft({ id: 'old-draft', slug: 'beans-on-toast' }))
+
+      expect(await store.patch('recipe-1', { slug: 'beans-on-toast' })).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ slug: 'beans-on-toast' }) })
+      expect(await persistence.getById('old-draft')).toBeUndefined()
+    })
+
+    it('returns slug_locked while a Recipe Image is processed, saving nothing', async () => {
+      const store = storeWith(row({ coverImage: { alt: 'cover' }, imageStatus: { [coverKey]: 100 } }))
+
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu', title: 'Renamed' })).toEqual({ outcome: 'slug_locked' })
+      expect(await store.getById('recipe-1')).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ slug: 'lamb-ragu', title: 'Lamb Ragu' }) })
+    })
+
+    it('returns slug_locked when the commit finds a processed image the recipe does not reference', async () => {
+      const store = storeWith(row({ imageStatus: { [coverKey]: 100 } }))
+
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({ outcome: 'slug_locked' })
+    })
+
+    describe('when the recipe changes between the read and the commit', () => {
+      function racing(before: RecipeRow, atCommit: RecipeRow) {
+        const persistence = createInMemoryRecipePersistence([atCommit])
+        const stale = createInMemoryRecipePersistence([before])
+        return createRecipeStore({ persistence: { ...persistence, getById: stale.getById }, clock: () => NOW })
+      }
+
+      it('returns slug_locked when an image was processed in between', async () => {
+        const store = racing(row({ imageStatus: {} }), row({ coverImage: { alt: 'cover' }, imageStatus: { [coverKey]: 100 } }))
+
+        expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({ outcome: 'slug_locked' })
+      })
+
+      it('returns conflict when the slug changed in between', async () => {
+        const store = racing(row({ imageStatus: {} }), row({ slug: 'lamb-stew', imageStatus: {} }))
+
+        expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({ outcome: 'conflict' })
+      })
+    })
+  })
+
+  describe('dropping images', () => {
+    const coverKey = 'recipes/lamb-ragu/cover'
+    const stepKey = (stepId: string) => `recipes/lamb-ragu/step-${stepId}`
+    const withImages = (overrides: Record<string, unknown> = {}) =>
+      row({
+        coverImage: { alt: 'cover' },
+        steps: [
+          { stepId: stepA, text: 'Sear.', image: { alt: 'seared' } },
+          { stepId: stepB, text: 'Simmer.', image: { alt: 'simmering' } },
+        ],
+        imageStatus: { [coverKey]: 100, [stepKey(stepA)]: 200, [stepKey(stepB)]: 300 },
+        ...overrides,
+      })
+
+    it("removing the cover forgets it and deletes its variants", async () => {
+      const { store, persistence } = setup(withImages({ steps: [], imageStatus: { [coverKey]: 100 } }))
+
+      expect(await store.patch('recipe-1', { coverImage: null })).toEqual(expect.objectContaining({ outcome: 'ok' }))
+
+      expect(persistence.deletedImages).toEqual([coverImageOf('lamb-ragu')])
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual(expect.objectContaining({ outcome: 'ok' }))
+    })
+
+    it("removing a step forgets only that step's image and deletes its variants", async () => {
+      const { store, persistence } = setup(withImages())
+
+      const result = await store.patch('recipe-1', { steps: [{ stepId: stepA, text: 'Sear.', image: { alt: 'seared' } }] })
+
+      expect(result).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({
+          coverImage: { alt: 'cover', processedAt: 100 },
+          steps: [{ stepId: stepA, text: 'Sear.', image: { alt: 'seared', processedAt: 200 } }],
+        }),
+      })
+      expect(persistence.deletedImages).toEqual([stepImageOf('lamb-ragu', stepB)])
+
+      await store.patch('recipe-1', { steps: [{ stepId: stepA }, { stepId: stepB, text: 'Simmer.', image: { alt: 'simmering' } }] })
+      const readded = await store.getById('recipe-1')
+      expect(readded.outcome === 'ok' && readded.recipe.steps?.[1].image).toEqual({ alt: 'simmering' })
+    })
+
+    it('reordering steps drops nothing', async () => {
+      const { store, persistence } = setup(withImages())
+
+      await store.patch('recipe-1', { steps: [{ stepId: stepB }, { stepId: stepA }] })
+
+      expect(persistence.deletedImages).toEqual([])
+    })
+
+    it('an edit that leaves the images alone drops nothing', async () => {
+      const { store, persistence } = setup(withImages())
+
+      await store.patch('recipe-1', { title: 'Renamed', coverImage: { alt: 'new alt' } })
+
+      expect(persistence.deletedImages).toEqual([])
+    })
+
+    it('works out which images were dropped from the recipe as it was at the commit', async () => {
+      const persistence = createInMemoryRecipePersistence([withImages()])
+      const stale = createInMemoryRecipePersistence([withImages({ steps: [{ stepId: stepA, text: 'Sear.' }] })])
+      const store = createRecipeStore({ persistence: { ...persistence, getById: stale.getById }, clock: () => NOW })
+
+      await store.patch('recipe-1', { steps: [{ stepId: stepA, text: 'Sear.' }] })
+
+      expect(persistence.deletedImages).toEqual([stepImageOf('lamb-ragu', stepB)])
+    })
+  })
+
+  describe('Draft Expiry', () => {
+    it("refreshes a Draft's expiry", async () => {
+      expect(await storeWith(draft()).patch('recipe-1', { title: 'Renamed' })).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ ttl: NOW_SECONDS + DRAFT_EXPIRY_SECONDS }),
+      })
+    })
+
+    it('sets no expiry on a Published Recipe', async () => {
+      const result = await storeWith(row()).patch('recipe-1', { title: 'Renamed' })
+
+      expect(result.outcome === 'ok' && result.recipe).not.toHaveProperty('ttl')
+    })
+
+    it('returns not_found for a missing recipe or an expired Draft, saving nothing', async () => {
+      const store = storeWith(expiredDraft())
+
+      expect(await store.patch('recipe-1', { title: 'Renamed' })).toEqual({ outcome: 'not_found' })
+      expect(await store.patch('missing', { title: 'Renamed' })).toEqual({ outcome: 'not_found' })
     })
   })
 })
