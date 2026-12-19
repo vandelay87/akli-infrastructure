@@ -88,10 +88,6 @@ function slugOf(item: Record<string, unknown>): string | undefined {
   return typeof item.slug === 'string' ? item.slug : undefined
 }
 
-function convertRecipeTags(recipe: Record<string, unknown>): Recipe {
-  return recipeFromRow(recipe)
-}
-
 function lightweightRecipe(recipe: Recipe): Record<string, unknown> {
   return {
     id: recipe.id,
@@ -431,7 +427,7 @@ async function handleUpdateRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
     ...(isDraft ? { ttl: refreshedTtl } : {}),
   }
 
-  return json(200, convertRecipeTags(newItem))
+  return json(200, recipeFromRow(newItem))
 }
 
 interface PublishErrors {
@@ -523,7 +519,7 @@ async function handlePublish(event: APIGatewayProxyEventV2): Promise<APIGatewayP
   if (Object.keys(errors).length > 0) return json(400, { errors })
 
   if (existing.status === PUBLISHED) {
-    return json(200, convertRecipeTags(existing))
+    return json(200, recipeFromRow(existing))
   }
 
   const now = new Date().toISOString()
@@ -535,7 +531,7 @@ async function handlePublish(event: APIGatewayProxyEventV2): Promise<APIGatewayP
     ReturnValues: 'ALL_NEW',
   })
 
-  return json(200, convertRecipeTags(result.Attributes as Record<string, unknown>))
+  return json(200, recipeFromRow(result.Attributes as Record<string, unknown>))
 }
 
 async function handleUnpublish(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
@@ -550,7 +546,7 @@ async function handleUnpublish(event: APIGatewayProxyEventV2): Promise<APIGatewa
   if (!existing) return json(404, { error: 'Recipe not found' })
 
   if (existing.status === DRAFT) {
-    return json(200, convertRecipeTags(existing))
+    return json(200, recipeFromRow(existing))
   }
 
   const now = new Date().toISOString()
@@ -563,7 +559,7 @@ async function handleUnpublish(event: APIGatewayProxyEventV2): Promise<APIGatewa
     ReturnValues: 'ALL_NEW',
   })
 
-  return json(200, convertRecipeTags(result.Attributes as Record<string, unknown>))
+  return json(200, recipeFromRow(result.Attributes as Record<string, unknown>))
 }
 
 async function handleDeleteRecipe(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {

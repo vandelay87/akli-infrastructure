@@ -15,23 +15,19 @@ const TABLE_NAME = process.env.TABLE_NAME ?? ''
 
 export const SLUG_INDEX_NAME = 'slug-index'
 
-export interface RecipeStep {
-  readonly stepId?: string
-}
-
-export interface Recipe extends Record<string, unknown> {
+export interface RecipeItem extends Record<string, unknown> {
   readonly id?: string
   readonly slug?: string
   readonly status?: string
   readonly authorId?: string
   readonly ttl?: number
   readonly imageStatus?: Record<string, number>
-  readonly steps?: readonly RecipeStep[]
+  readonly steps?: readonly { readonly stepId?: string }[]
 }
 
-export async function getRecipeById(id: string): Promise<Recipe | undefined> {
+export async function getRecipeById(id: string): Promise<RecipeItem | undefined> {
   const result = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { id } }))
-  return result.Item as Recipe | undefined
+  return result.Item as RecipeItem | undefined
 }
 
 // Returns the id of every recipe row matching the slug. The slug-index GSI tolerates

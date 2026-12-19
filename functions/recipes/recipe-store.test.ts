@@ -125,7 +125,7 @@ describe('Recipe store reads', () => {
     })
   })
 
-  describe('domain types', () => {
+  describe('processed images', () => {
     it("composes each processed image's processedAt and leaves imageStatus out", async () => {
       const stepId = 'a0000000-0000-4000-8000-000000000001'
       const store = storeWith(

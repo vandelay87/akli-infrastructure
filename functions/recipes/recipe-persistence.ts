@@ -18,7 +18,7 @@ export interface RecipeStep {
 export interface Recipe {
   readonly id: string
   readonly slug?: string
-  readonly status?: string
+  readonly status?: RecipeStatus
   readonly authorId?: string
   readonly ttl?: number
   readonly tags: readonly string[]

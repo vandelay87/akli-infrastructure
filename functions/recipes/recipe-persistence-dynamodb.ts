@@ -44,45 +44,35 @@ export function createDynamoRecipePersistence({ client, tableName, pageSize }: D
     return result.Item ? recipeFromRow(result.Item) : undefined
   }
 
-  const newestFirstBy = (index: TableIndex, value: string) =>
+  const queryIndex = (index: TableIndex, value: string, options: Pick<QueryCommandInput, 'ScanIndexForward'> & { tagsOnly?: boolean } = {}) =>
     queryAll({
       IndexName: index.name,
       KeyConditionExpression: '#key = :value',
-      ExpressionAttributeNames: { '#key': index.hashKey },
+      ExpressionAttributeNames: { '#key': index.hashKey, ...(options.tagsOnly ? { '#tags': 'tags' } : {}) },
       ExpressionAttributeValues: { ':value': value },
-      ScanIndexForward: false,
+      ScanIndexForward: options.ScanIndexForward,
+      ...(options.tagsOnly ? { ProjectionExpression: '#tags' } : {}),
     })
 
   return {
     getById,
 
     async findBySlug(slug) {
-      const keys = await queryAll({
-        IndexName: indexes.slug.name,
-        KeyConditionExpression: '#slug = :slug',
-        ExpressionAttributeNames: { '#slug': indexes.slug.hashKey },
-        ExpressionAttributeValues: { ':slug': slug },
-      })
+      const keys = await queryIndex(indexes.slug, slug)
       const holders = await Promise.all(keys.map((key) => getById(key.id as string)))
       return holders.filter((recipe): recipe is Recipe => recipe !== undefined)
     },
 
     async queryByStatus(status) {
-      return (await newestFirstBy(indexes.status, status)).map(recipeFromRow)
+      return (await queryIndex(indexes.status, status, { ScanIndexForward: false })).map(recipeFromRow)
     },
 
     async queryByAuthor(authorId) {
-      return (await newestFirstBy(indexes.author, authorId)).map(recipeFromRow)
+      return (await queryIndex(indexes.author, authorId, { ScanIndexForward: false })).map(recipeFromRow)
     },
 
     async publishedTags() {
-      const rows = await queryAll({
-        IndexName: indexes.status.name,
-        KeyConditionExpression: '#status = :status',
-        ProjectionExpression: '#tags',
-        ExpressionAttributeNames: { '#status': indexes.status.hashKey, '#tags': 'tags' },
-        ExpressionAttributeValues: { ':status': 'published' },
-      })
+      const rows = await queryIndex(indexes.status, 'published', { tagsOnly: true })
       return rows.map((row) => tagsOf(row.tags))
     },
   }

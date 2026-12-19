@@ -14,7 +14,7 @@ function row(id: string, overrides: Record<string, unknown> = {}): RecipeRow {
     status: 'published',
     authorId: 'author-1',
     tags: ['Italian'],
-    createdAt: `2026-01-0${id}T00:00:00Z`,
+    createdAt: `2026-01-${id.padStart(2, '0')}T00:00:00Z`,
     ...overrides,
   }
 }
