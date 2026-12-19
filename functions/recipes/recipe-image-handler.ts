@@ -1,8 +1,8 @@
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
-import { UPLOAD_PREFIX } from './image-variants'
-import { getRecipeById, isValidStepId } from './recipe-store'
+import { isValidStepId, uploadKey, type Slot } from './recipe-image'
+import { getRecipeById } from './recipe-store'
 
 const s3 = new S3Client({})
 const IMAGE_BUCKET_NAME = process.env.IMAGE_BUCKET_NAME ?? ''
@@ -54,28 +54,25 @@ async function handleUploadUrl(event: APIGatewayProxyEventV2): Promise<APIGatewa
   if (!recipeId || !imageType) return json(400, { error: 'recipeId and imageType are required' })
 
   // Step uploads must validate stepId BEFORE issuing the GetItem — saves a DDB read on a clearly-bad request.
-  if (imageType !== 'cover') {
+  let slot: Slot
+  if (imageType === 'cover') {
+    slot = { kind: 'cover' }
+  } else {
     if (!stepId) return json(400, { error: 'stepId is required for step images' })
     if (!isValidStepId(stepId)) return json(400, { error: 'invalid_stepId' })
+    slot = { kind: 'step', stepId }
   }
 
   const recipe = await getRecipeById(recipeId)
-  if (!recipe) return json(404, { error: 'Recipe not found' })
+  if (!recipe?.slug) return json(404, { error: 'Recipe not found' })
 
-  const slug = recipe.slug
-
-  let uploadKey: string
-  if (imageType === 'cover') {
-    uploadKey = `${UPLOAD_PREFIX}${slug}/cover`
-  } else {
-    const steps = recipe.steps ?? []
-    if (!steps.some((s) => s.stepId === stepId)) return json(404, { error: 'step_not_found' })
-    uploadKey = `${UPLOAD_PREFIX}${slug}/step-${stepId}`
+  if (slot.kind === 'step' && !(recipe.steps ?? []).some((s) => s.stepId === stepId)) {
+    return json(404, { error: 'step_not_found' })
   }
 
   const uploadUrl = await getSignedUrl(
     s3,
-    new PutObjectCommand({ Bucket: IMAGE_BUCKET_NAME, Key: uploadKey }),
+    new PutObjectCommand({ Bucket: IMAGE_BUCKET_NAME, Key: uploadKey({ slug: recipe.slug, slot }) }),
     { expiresIn: 900 },
   )
 
