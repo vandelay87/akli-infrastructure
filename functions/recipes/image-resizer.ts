@@ -4,7 +4,7 @@ import { UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import type { S3Event } from 'aws-lambda'
 import sharp from 'sharp'
 import { VARIANTS, parseUploadKey, processedKey, variantKeys, type Variant } from './recipe-image'
-import { docClient, findIdBySlug } from './recipe-store'
+import { docClient, findIdBySlug } from './recipe-table'
 
 const s3 = new S3Client({})
 

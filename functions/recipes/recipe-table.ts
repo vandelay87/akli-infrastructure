@@ -1,0 +1,65 @@
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  PutCommand,
+  UpdateCommand,
+  DeleteCommand,
+  type UpdateCommandInput,
+  type UpdateCommandOutput,
+} from '@aws-sdk/lib-dynamodb'
+
+export const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}))
+const TABLE_NAME = process.env.TABLE_NAME ?? ''
+
+export const SLUG_INDEX_NAME = 'slug-index'
+
+export interface RecipeItem extends Record<string, unknown> {
+  readonly id?: string
+  readonly slug?: string
+  readonly status?: string
+  readonly authorId?: string
+  readonly ttl?: number
+  readonly imageStatus?: Record<string, number>
+  readonly steps?: readonly { readonly stepId?: string }[]
+}
+
+export async function getRecipeById(id: string): Promise<RecipeItem | undefined> {
+  const result = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { id } }))
+  return result.Item as RecipeItem | undefined
+}
+
+// Returns the id of every recipe row matching the slug. The slug-index GSI tolerates
+// transient duplicate-slug rows, so callers that need exclude-self semantics inspect
+// the full list rather than the first hit.
+export async function queryRecipeIdsBySlug(slug: string): Promise<(string | undefined)[]> {
+  const result = await docClient.send(
+    new QueryCommand({
+      TableName: TABLE_NAME,
+      IndexName: SLUG_INDEX_NAME,
+      KeyConditionExpression: 'slug = :slug',
+      ExpressionAttributeValues: { ':slug': slug },
+    }),
+  )
+  return (result.Items ?? []).map((item) => (item as { id?: string }).id)
+}
+
+export async function findIdBySlug(slug: string): Promise<string | undefined> {
+  const [id] = await queryRecipeIdsBySlug(slug)
+  return id
+}
+
+export async function putRecipe(item: Record<string, unknown>): Promise<void> {
+  await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }))
+}
+
+export async function deleteRecipe(id: string): Promise<void> {
+  await docClient.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { id } }))
+}
+
+// Update seam: owns the table name and client; callers supply the rest of the
+// UpdateCommand input (Key, expressions, ReturnValues, condition handling).
+export function updateRecipe(input: Omit<UpdateCommandInput, 'TableName'>): Promise<UpdateCommandOutput> {
+  return docClient.send(new UpdateCommand({ TableName: TABLE_NAME, ...input }))
+}
