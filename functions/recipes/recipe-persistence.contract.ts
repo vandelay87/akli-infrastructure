@@ -1,3 +1,4 @@
+import { coverImageOf } from './recipe-image'
 import type { Precondition, RecipePersistence, RecipeRow } from './recipe-persistence'
 
 export const CONTRACT_PAGE_SIZE = 2
@@ -93,7 +94,7 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
       it('refuses to create over an existing row', async () => {
         const persistence = await setup([row('1')])
 
-        expect(await persistence.commit('1', { set: { title: 'Overwritten' } }, { kind: 'absent' })).toEqual({ committed: false })
+        expect(await persistence.commit('1', { set: { title: 'Overwritten' } }, { kind: 'absent' })).toEqual({ committed: false, reason: 'failed' })
         expect(await persistence.getById('1')).toEqual(expect.objectContaining({ title: 'Recipe 1' }))
       })
 
@@ -102,7 +103,9 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
 
         const result = await persistence.commit('1', { set: { status: 'published' }, remove: ['ttl'] }, live)
 
-        expect(result).toEqual({ committed: true, recipe: expect.objectContaining({ id: '1', status: 'published', title: 'Recipe 1' }) })
+        expect(result).toEqual(
+          expect.objectContaining({ committed: true, recipe: expect.objectContaining({ id: '1', status: 'published', title: 'Recipe 1' }) }),
+        )
         expect(result.committed && result.recipe).not.toHaveProperty('ttl')
         expect(await persistence.getById('1')).not.toHaveProperty('ttl')
       })
@@ -113,8 +116,73 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
       ])('refuses a live-only commit to %s', async (_, rows) => {
         const persistence = await setup(rows)
 
-        expect(await persistence.commit('1', { set: { title: 'Changed' } }, live)).toEqual({ committed: false })
+        expect(await persistence.commit('1', { set: { title: 'Changed' } }, live)).toEqual({ committed: false, reason: 'failed' })
         expect((await persistence.getById('1'))?.title).not.toBe('Changed')
+      })
+
+      describe('forgetting images', () => {
+        const stepId = 'a0000000-0000-4000-8000-000000000001'
+        const stepKey = `recipes/slug-1/step-${stepId}`
+        const cover = coverImageOf('slug-1')
+
+        it('removes only the forgotten images from imageStatus and returns the recipe as it was before', async () => {
+          const persistence = await setup([
+            row('1', {
+              coverImage: { alt: 'cover' },
+              steps: [{ stepId, image: { alt: 'step' } }],
+              imageStatus: { 'recipes/slug-1/cover': 100, [stepKey]: 200 },
+            }),
+          ])
+
+          const result = await persistence.commit('1', { set: { coverImage: null }, forgetImages: [cover] }, live)
+
+          expect(result).toEqual({
+            committed: true,
+            recipe: expect.objectContaining({ coverImage: null, steps: [{ stepId, image: { alt: 'step', processedAt: 200 } }] }),
+            previous: expect.objectContaining({ coverImage: { alt: 'cover', processedAt: 100 } }),
+          })
+          expect(await persistence.getById('1')).toEqual(
+            expect.objectContaining({ coverImage: null, steps: [{ stepId, image: { alt: 'step', processedAt: 200 } }] }),
+          )
+        })
+
+        it('forgets an image with no imageStatus entry', async () => {
+          const persistence = await setup([row('1', { imageStatus: {} })])
+
+          const result = await persistence.commit('1', { set: { title: 'Changed' }, forgetImages: [cover] }, live)
+
+          expect(result).toEqual(expect.objectContaining({ committed: true, recipe: expect.objectContaining({ title: 'Changed' }) }))
+        })
+      })
+
+      describe('under the Slug Lock', () => {
+        const unlocked = { kind: 'slug_unlocked', nowSeconds: NOW_SECONDS, slug: 'slug-1' } as const
+        const processed = { 'recipes/slug-1/cover': 100 }
+
+        it.each<[string, RecipeRow]>([
+          ['no imageStatus', row('1')],
+          ['an empty imageStatus', row('1', { imageStatus: {} })],
+        ])('changes the slug of a row with %s', async (_, seeded) => {
+          const persistence = await setup([seeded])
+
+          const result = await persistence.commit('1', { set: { slug: 'renamed' } }, unlocked)
+
+          expect(result).toEqual(expect.objectContaining({ committed: true, recipe: expect.objectContaining({ slug: 'renamed' }) }))
+          expect((await persistence.getById('1'))?.slug).toBe('renamed')
+        })
+
+        it.each<[string, RecipeRow[], string]>([
+          ['a processed image', [row('1', { imageStatus: processed })], 'slug_locked'],
+          ['a processed image and a different slug', [row('1', { slug: 'moved', imageStatus: processed })], 'slug_locked'],
+          ['a different slug', [row('1', { slug: 'moved' })], 'failed'],
+          ['an expired Draft', [row('1', { status: 'draft', ttl: PAST_TTL })], 'failed'],
+          ['a missing row', [], 'failed'],
+        ])('refuses a row with %s, giving the reason', async (_, rows, reason) => {
+          const persistence = await setup(rows)
+
+          expect(await persistence.commit('1', { set: { slug: 'renamed' } }, unlocked)).toEqual({ committed: false, reason })
+          expect((await persistence.getById('1'))?.slug).not.toBe('renamed')
+        })
       })
     })
 

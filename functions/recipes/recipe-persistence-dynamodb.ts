@@ -1,3 +1,4 @@
+import type { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
 import { DeleteObjectsCommand, ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3'
 import {
   DeleteCommand,
@@ -7,8 +8,11 @@ import {
   type DynamoDBDocumentClient,
   type QueryCommandInput,
 } from '@aws-sdk/lib-dynamodb'
-import { processedPrefix, uploadPrefix } from './recipe-image'
+import { unmarshall } from '@aws-sdk/util-dynamodb'
+import { processedKey, processedPrefix, uploadPrefix, variantKeys } from './recipe-image'
 import {
+  applyChange,
+  commitFailure,
   recipeFromRow,
   tagsOf,
   type Precondition,
@@ -57,8 +61,17 @@ function conditionFor(precondition: Precondition): Condition {
         ExpressionAttributeNames: { '#cStatus': 'status', '#cTtl': 'ttl' },
         ExpressionAttributeValues: { ':cDraft': 'draft', ':cNow': precondition.nowSeconds },
       }
+    case 'slug_unlocked':
+      return {
+        ConditionExpression:
+          'attribute_exists(#cId) AND (attribute_not_exists(#cTtl) OR #cTtl > :cNow) AND #cSlug = :cSlug AND (attribute_not_exists(#cImageStatus) OR size(#cImageStatus) = :cZero)',
+        ExpressionAttributeNames: { '#cId': 'id', '#cTtl': 'ttl', '#cSlug': 'slug', '#cImageStatus': 'imageStatus' },
+        ExpressionAttributeValues: { ':cNow': precondition.nowSeconds, ':cSlug': precondition.slug, ':cZero': 0 },
+      }
   }
 }
+
+const S3_DELETE_LIMIT = 1000
 
 const isConditionFailure = (error: unknown): boolean => (error as { name?: string }).name === 'ConditionalCheckFailedException'
 
@@ -82,6 +95,14 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
       startKey = page.LastEvaluatedKey
     } while (startKey)
     return rows
+  }
+
+  async function deleteKeys(keys: readonly string[]): Promise<void> {
+    for (let start = 0; start < keys.length; start += S3_DELETE_LIMIT) {
+      const objects = keys.slice(start, start + S3_DELETE_LIMIT).map((Key) => ({ Key }))
+      const result = await s3.send(new DeleteObjectsCommand({ Bucket: bucketName, Delete: { Objects: objects } }))
+      if (result.Errors?.length) console.error('Partial S3 delete failure while deleting recipe images', result.Errors)
+    }
   }
 
   async function getById(id: string): Promise<Recipe | undefined> {
@@ -121,12 +142,17 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
       return rows.map((row) => tagsOf(row.tags))
     },
 
-    async commit(id, { set, remove = [] }, precondition) {
+    async commit(id, change, precondition) {
+      const { set, remove = [], forgetImages = [] } = change
       const condition = conditionFor(precondition)
       const setNames = Object.keys(set).filter((attribute) => attribute !== 'id')
+      const removals = [
+        ...remove.map((_, index) => `#r${index}`),
+        ...forgetImages.map((_, index) => `#cImageStatus.#f${index}`),
+      ]
       const clauses = [
         setNames.length > 0 ? `SET ${setNames.map((_, index) => `#s${index} = :s${index}`).join(', ')}` : '',
-        remove.length > 0 ? `REMOVE ${remove.map((_, index) => `#r${index}`).join(', ')}` : '',
+        removals.length > 0 ? `REMOVE ${removals.join(', ')}` : '',
       ]
       try {
         const result = await client.send(
@@ -139,17 +165,28 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
               ...condition.ExpressionAttributeNames,
               ...Object.fromEntries(setNames.map((attribute, index) => [`#s${index}`, attribute])),
               ...Object.fromEntries(remove.map((attribute, index) => [`#r${index}`, attribute])),
+              ...(forgetImages.length > 0 ? { '#cImageStatus': 'imageStatus' } : {}),
+              ...Object.fromEntries(forgetImages.map((image, index) => [`#f${index}`, processedKey(image)])),
             },
             ExpressionAttributeValues: {
               ...condition.ExpressionAttributeValues,
               ...Object.fromEntries(setNames.map((attribute, index) => [`:s${index}`, set[attribute]])),
             },
-            ReturnValues: 'ALL_NEW',
+            ReturnValues: 'ALL_OLD',
+            ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
           }),
         )
-        return { committed: true, recipe: recipeFromRow(result.Attributes as RecipeRow) }
+        const previous = result.Attributes as RecipeRow | undefined
+        return {
+          committed: true,
+          recipe: recipeFromRow(applyChange(id, previous, change)),
+          ...(previous ? { previous: recipeFromRow(previous) } : {}),
+        }
       } catch (error) {
-        if (isConditionFailure(error)) return { committed: false }
+        if (isConditionFailure(error)) {
+          const current = (error as ConditionalCheckFailedException).Item
+          return { committed: false, reason: commitFailure(precondition, current ? unmarshall(current) : undefined) }
+        }
         throw error
       }
     },
@@ -164,16 +201,16 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
       }
     },
 
+    async deleteImages(images) {
+      await deleteKeys(images.flatMap((image) => Object.values(variantKeys(image))))
+    },
+
     async removeImagesOf(slug) {
       for (const prefix of [processedPrefix(slug), uploadPrefix(slug)]) {
         let token: string | undefined
         do {
           const page = await s3.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix, ContinuationToken: token }))
-          const objects = (page.Contents ?? []).map(({ Key }) => ({ Key }))
-          if (objects.length > 0) {
-            const result = await s3.send(new DeleteObjectsCommand({ Bucket: bucketName, Delete: { Objects: objects } }))
-            if (result.Errors?.length) console.error('Partial S3 delete failure while removing recipe images', result.Errors)
-          }
+          await deleteKeys((page.Contents ?? []).flatMap(({ Key }) => (Key ? [Key] : [])))
           token = page.NextContinuationToken
         } while (token)
       }

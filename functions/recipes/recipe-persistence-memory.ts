@@ -1,19 +1,23 @@
-import { holds, recipeFromRow, tagsOf, type RecipePersistence, type RecipeRow, type RecipeStatus } from './recipe-persistence'
+import type { RecipeImage } from './recipe-image'
+import { applyChange, commitFailure, holds, recipeFromRow, tagsOf, type RecipePersistence, type RecipeRow, type RecipeStatus } from './recipe-persistence'
 
 const newestFirst = (a: RecipeRow, b: RecipeRow): number => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''))
 
 export interface InMemoryRecipePersistence extends RecipePersistence {
   readonly slugsWithImagesRemoved: readonly string[]
+  readonly deletedImages: readonly RecipeImage[]
 }
 
 export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = []): InMemoryRecipePersistence {
   const rows = new Map<string, RecipeRow>(seed.map((row) => [row.id as string, row]))
   const slugsWithImagesRemoved: string[] = []
+  const deletedImages: RecipeImage[] = []
 
   const where = (match: (row: RecipeRow) => boolean): RecipeRow[] => [...rows.values()].filter(match)
 
   return {
     slugsWithImagesRemoved,
+    deletedImages,
 
     async getById(id) {
       const row = rows.get(id)
@@ -36,19 +40,22 @@ export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = [])
       return where((row) => row.status === 'published').map((row) => tagsOf(row.tags))
     },
 
-    async commit(id, { set, remove = [] }, precondition) {
+    async commit(id, change, precondition) {
       const current = rows.get(id)
-      if (!holds(precondition, current)) return { committed: false }
-      const next: Record<string, unknown> = { ...current, ...set, id }
-      for (const attribute of remove) delete next[attribute]
+      if (!holds(precondition, current)) return { committed: false, reason: commitFailure(precondition, current) }
+      const next = applyChange(id, current, change)
       rows.set(id, next)
-      return { committed: true, recipe: recipeFromRow(next) }
+      return { committed: true, recipe: recipeFromRow(next), ...(current ? { previous: recipeFromRow(current) } : {}) }
     },
 
     async deleteRow(id, precondition) {
       if (!holds(precondition, rows.get(id))) return false
       rows.delete(id)
       return true
+    },
+
+    async deleteImages(images) {
+      deletedImages.push(...images)
     },
 
     async removeImagesOf(slug) {

@@ -1,4 +1,4 @@
-import { coverImageOf, processedKey, stepImageOf } from './recipe-image'
+import { coverImageOf, processedKey, stepImageOf, type RecipeImage } from './recipe-image'
 
 export type RecipeStatus = 'draft' | 'published'
 
@@ -31,13 +31,19 @@ export type Precondition =
   | { readonly kind: 'absent' }
   | { readonly kind: 'live'; readonly nowSeconds: number }
   | { readonly kind: 'expired_draft'; readonly nowSeconds: number }
+  | { readonly kind: 'slug_unlocked'; readonly nowSeconds: number; readonly slug: string }
 
 export interface RecipeChange {
   readonly set: RecipeRow
   readonly remove?: readonly string[]
+  readonly forgetImages?: readonly RecipeImage[]
 }
 
-export type CommitResult = { readonly committed: true; readonly recipe: Recipe } | { readonly committed: false }
+export type CommitFailure = 'slug_locked' | 'failed'
+
+export type CommitResult =
+  | { readonly committed: true; readonly recipe: Recipe; readonly previous?: Recipe }
+  | { readonly committed: false; readonly reason: CommitFailure }
 
 export interface RecipePersistence {
   getById(id: string): Promise<Recipe | undefined>
@@ -47,18 +53,42 @@ export interface RecipePersistence {
   publishedTags(): Promise<string[][]>
   commit(id: string, change: RecipeChange, precondition: Precondition): Promise<CommitResult>
   deleteRow(id: string, precondition: Precondition): Promise<boolean>
+  deleteImages(images: readonly RecipeImage[]): Promise<void>
   removeImagesOf(slug: string): Promise<void>
 }
+
+const isLiveRow = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
+  row !== undefined && (typeof row.ttl !== 'number' || row.ttl > nowSeconds)
+
+const holdsProcessedImages = (row: RecipeRow | undefined): boolean =>
+  Object.keys((row?.imageStatus as Record<string, unknown> | undefined) ?? {}).length > 0
 
 export function holds(precondition: Precondition, row: RecipeRow | undefined): boolean {
   switch (precondition.kind) {
     case 'absent':
       return row === undefined
     case 'live':
-      return row !== undefined && (typeof row.ttl !== 'number' || row.ttl > precondition.nowSeconds)
+      return isLiveRow(row, precondition.nowSeconds)
     case 'expired_draft':
       return row?.status === 'draft' && typeof row.ttl === 'number' && row.ttl <= precondition.nowSeconds
+    case 'slug_unlocked':
+      return isLiveRow(row, precondition.nowSeconds) && row?.slug === precondition.slug && !holdsProcessedImages(row)
   }
+}
+
+export function applyChange(id: string, row: RecipeRow | undefined, { set, remove = [], forgetImages = [] }: RecipeChange): RecipeRow {
+  const next: Record<string, unknown> = { ...row, ...set, id }
+  for (const attribute of remove) delete next[attribute]
+  if (forgetImages.length > 0 && next.imageStatus) {
+    const imageStatus = { ...(next.imageStatus as Record<string, unknown>) }
+    for (const image of forgetImages) delete imageStatus[processedKey(image)]
+    next.imageStatus = imageStatus
+  }
+  return next
+}
+
+export function commitFailure(precondition: Precondition, row: RecipeRow | undefined): CommitFailure {
+  return precondition.kind === 'slug_unlocked' && holdsProcessedImages(row) ? 'slug_locked' : 'failed'
 }
 
 export function tagsOf(tags: unknown): string[] {

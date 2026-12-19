@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { Recipe, RecipePersistence } from './recipe-persistence'
+import { coverImageOf, isValidSlug, isValidStepId, stepImageOf, type RecipeImage } from './recipe-image'
+import type { Precondition, Recipe, RecipePersistence, RecipeRow, RecipeStep } from './recipe-persistence'
 
 export type Clock = () => Date
 
@@ -25,6 +26,15 @@ export type PublishOutcome = ReadOutcome | { readonly outcome: 'invalid'; readon
 
 export type DeleteOutcome = { readonly outcome: 'ok' } | { readonly outcome: 'not_found' }
 
+export type InvalidFieldCode = 'invalid_field' | 'invalid_slug' | 'invalid_stepId' | 'duplicate_stepId'
+
+export type PatchOutcome =
+  | ReadOutcome
+  | { readonly outcome: 'slug_taken' }
+  | { readonly outcome: 'slug_locked' }
+  | { readonly outcome: 'conflict' }
+  | { readonly outcome: 'invalid_field'; readonly code: InvalidFieldCode; readonly field: string }
+
 export interface TagCount {
   readonly tag: string
   readonly count: number
@@ -38,6 +48,7 @@ export interface RecipeStore {
   listByAuthor(authorId: string): Promise<Recipe[]>
   tagCounts(): Promise<TagCount[]>
   create(recipe: NewRecipe): Promise<CreateOutcome>
+  patch(id: string, body: Readonly<Record<string, unknown>>): Promise<PatchOutcome>
   publish(id: string): Promise<PublishOutcome>
   unpublish(id: string): Promise<ReadOutcome>
   delete(id: string): Promise<DeleteOutcome>
@@ -51,6 +62,69 @@ export interface RecipeStoreDeps {
 const NOT_FOUND: ReadOutcome = { outcome: 'not_found' }
 
 export const DRAFT_EXPIRY_SECONDS = 30 * 24 * 60 * 60
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const EDITABLE_FIELDS = {
+  title: (value: unknown) => typeof value === 'string',
+  intro: (value: unknown) => typeof value === 'string',
+  prepTime: Number.isFinite,
+  cookTime: Number.isFinite,
+  servings: Number.isFinite,
+  tags: (value: unknown) => Array.isArray(value) && value.every((tag) => typeof tag === 'string'),
+  ingredients: Array.isArray,
+  steps: (value: unknown) => Array.isArray(value) && value.every(isObject),
+  coverImage: (value: unknown) => value === null || isObject(value),
+  slug: (value: unknown) => typeof value === 'string',
+} satisfies Record<string, (value: unknown) => boolean>
+
+type EditableField = keyof typeof EDITABLE_FIELDS
+
+type InvalidField = Extract<PatchOutcome, { outcome: 'invalid_field' }>
+
+const withoutProcessedAt = (image: unknown): unknown => {
+  if (!isObject(image)) return image
+  const { processedAt: _processedAt, ...rest } = image
+  return rest
+}
+
+function editsFrom(body: Readonly<Record<string, unknown>>): { edits: Record<string, unknown> } | InvalidField {
+  const edits: Record<string, unknown> = {}
+  for (const field of Object.keys(EDITABLE_FIELDS) as EditableField[]) {
+    if (!(field in body)) continue
+    const value = body[field]
+    if (!EDITABLE_FIELDS[field](value)) return { outcome: 'invalid_field', code: 'invalid_field', field }
+    edits[field] = value
+  }
+
+  if ('coverImage' in edits) edits.coverImage = withoutProcessedAt(edits.coverImage)
+  if (Array.isArray(edits.steps)) {
+    const stepIds = new Set<string>()
+    for (const step of edits.steps as Record<string, unknown>[]) {
+      if (typeof step.stepId !== 'string' || !isValidStepId(step.stepId)) return { outcome: 'invalid_field', code: 'invalid_stepId', field: 'steps' }
+      if (stepIds.has(step.stepId)) return { outcome: 'invalid_field', code: 'duplicate_stepId', field: 'steps' }
+      stepIds.add(step.stepId)
+    }
+    edits.steps = (edits.steps as Record<string, unknown>[]).map((step) => ('image' in step ? { ...step, image: withoutProcessedAt(step.image) } : step))
+  }
+  return { edits }
+}
+
+const holdsProcessedImage = (recipe: Recipe): boolean =>
+  recipe.coverImage?.processedAt !== undefined || (recipe.steps ?? []).some((step) => step.image?.processedAt !== undefined)
+
+function droppedImages(before: Recipe, edits: Readonly<Record<string, unknown>>): RecipeImage[] {
+  const { slug } = before
+  if (slug === undefined) return []
+  const dropped = 'coverImage' in edits && edits.coverImage === null ? [coverImageOf(slug)] : []
+  if (!Array.isArray(edits.steps)) return dropped
+  const kept = new Set((edits.steps as RecipeStep[]).map((step) => step.stepId))
+  for (const step of before.steps ?? []) {
+    if (typeof step.stepId === 'string' && !kept.has(step.stepId)) dropped.push(stepImageOf(slug, step.stepId))
+  }
+  return dropped
+}
 
 const isBlank = (value: unknown): boolean => typeof value !== 'string' || value.trim().length === 0
 
@@ -153,6 +227,40 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       )
       if (!result.committed) throw new Error(`Recipe ${id} already exists`)
       return { outcome: 'ok', recipe: result.recipe }
+    },
+
+    async patch(id, body) {
+      const parsed = editsFrom(body)
+      if ('outcome' in parsed) return parsed
+      const current = found(await persistence.getById(id))
+      if (current.outcome === 'not_found') return current
+      const { recipe } = current
+
+      const { slug, ...edits } = parsed.edits
+      const slugChange = typeof slug === 'string' && slug !== recipe.slug ? slug : undefined
+      if (slugChange !== undefined) {
+        if (!isValidSlug(slugChange)) return { outcome: 'invalid_field', code: 'invalid_slug', field: 'slug' }
+        if (holdsProcessedImage(recipe)) return { outcome: 'slug_locked' }
+        if (!(await claimSlug(slugChange))) return { outcome: 'slug_taken' }
+      }
+
+      const set: RecipeRow = {
+        ...edits,
+        ...(slugChange !== undefined ? { slug: slugChange } : {}),
+        updatedAt: clock().toISOString(),
+        ...(recipe.status === 'draft' ? { ttl: freshExpiry() } : {}),
+      }
+      const precondition: Precondition =
+        slugChange !== undefined && recipe.slug !== undefined
+          ? { kind: 'slug_unlocked', nowSeconds: nowSeconds(), slug: recipe.slug }
+          : { kind: 'live', nowSeconds: nowSeconds() }
+      const result = await persistence.commit(id, { set, forgetImages: droppedImages(recipe, edits) }, precondition)
+      if (result.committed) {
+        if (result.previous) await persistence.deleteImages(droppedImages(result.previous, edits))
+        return { outcome: 'ok', recipe: result.recipe }
+      }
+      if (precondition.kind === 'live') return NOT_FOUND
+      return { outcome: result.reason === 'slug_locked' ? 'slug_locked' : 'conflict' }
     },
 
     async publish(id) {

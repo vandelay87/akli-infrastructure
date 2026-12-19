@@ -3,9 +3,6 @@ import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  UpdateCommand,
-  type UpdateCommandInput,
-  type UpdateCommandOutput,
 } from '@aws-sdk/lib-dynamodb'
 
 export const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}))
@@ -46,10 +43,4 @@ export async function queryRecipeIdsBySlug(slug: string): Promise<(string | unde
 export async function findIdBySlug(slug: string): Promise<string | undefined> {
   const [id] = await queryRecipeIdsBySlug(slug)
   return id
-}
-
-// Update seam: owns the table name and client; callers supply the rest of the
-// UpdateCommand input (Key, expressions, ReturnValues, condition handling).
-export function updateRecipe(input: Omit<UpdateCommandInput, 'TableName'>): Promise<UpdateCommandOutput> {
-  return docClient.send(new UpdateCommand({ TableName: TABLE_NAME, ...input }))
 }
