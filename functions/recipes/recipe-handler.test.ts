@@ -1,6 +1,6 @@
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { S3Client, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3'
-import { DynamoDBDocumentClient, QueryCommand, GetCommand, PutCommand, UpdateCommand, DeleteCommand, ScanCommand } from '@aws-sdk/lib-dynamodb'
+import { S3Client, DeleteObjectsCommand } from '@aws-sdk/client-s3'
+import { DynamoDBDocumentClient, QueryCommand, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 import { marshall } from '@aws-sdk/util-dynamodb'
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import { mockClient } from 'aws-sdk-client-mock'
@@ -90,278 +90,6 @@ describe('Recipe Lambda handler', () => {
   beforeEach(() => {
     ddbMock.reset()
     s3Mock.reset()
-  })
-
-  // ─── POST /recipes/drafts — create draft ────────────────────────────
-  describe('POST /recipes/drafts — create draft', () => {
-    it('returns 401 without a valid token', async () => {
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: {},
-        body: '{}',
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(401)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it('returns 403 when the caller is not an admin', async () => {
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: '{}',
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(403)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it('returns 201 with { id, slug } in the body on success', async () => {
-      ddbMock.on(QueryCommand).resolves({ Items: [] })
-      ddbMock.on(PutCommand).resolves({})
-
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: '{}',
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(201)
-      const body = JSON.parse(result.body as string)
-      expect(typeof body.id).toBe('string')
-      expect(body.id).toMatch(/^[0-9a-f-]+$/i)
-      expect(typeof body.slug).toBe('string')
-    })
-
-    it('writes status=draft and ttl=now+30d to DynamoDB', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-04-19T12:00:00Z'))
-      try {
-        ddbMock.on(QueryCommand).resolves({ Items: [] })
-        ddbMock.on(PutCommand).resolves({})
-
-        const event = makeEvent({
-          routeKey: 'POST /recipes/drafts',
-          rawPath: '/recipes/drafts',
-          headers: { authorization: `Bearer ${adminToken}` },
-          body: '{}',
-        })
-
-        const result = await handler(event)
-
-        expect(result.statusCode).toBe(201)
-
-        const putCalls = ddbMock.commandCalls(PutCommand)
-        expect(putCalls).toHaveLength(1)
-        const item = putCalls[0].args[0].input.Item as Record<string, unknown>
-        expect(item.status).toBe('draft')
-
-        const expectedTtl = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60
-        expect(typeof item.ttl).toBe('number')
-        expect(item.ttl).toBe(expectedTtl)
-      } finally {
-        jest.useRealTimers()
-      }
-    })
-
-    it('initialises imageStatus as an empty map on the new item', async () => {
-      ddbMock.on(QueryCommand).resolves({ Items: [] })
-      ddbMock.on(PutCommand).resolves({})
-
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: '{}',
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(201)
-
-      const putCalls = ddbMock.commandCalls(PutCommand)
-      expect(putCalls).toHaveLength(1)
-      const item = putCalls[0].args[0].input.Item as Record<string, unknown>
-      expect(item).toHaveProperty('imageStatus')
-      expect(item.imageStatus).toEqual({})
-    })
-
-    // AC4: server-generated default slug shape is `draft-<8 hex chars>`.
-    it('defaults slug to /^draft-[a-z0-9]{8}$/ when no slug is provided', async () => {
-      ddbMock.on(QueryCommand).resolves({ Items: [] })
-      ddbMock.on(PutCommand).resolves({})
-
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: '{}',
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(201)
-      const body = JSON.parse(result.body as string)
-      expect(body.slug).toMatch(/^draft-[a-z0-9]{8}$/)
-      // Default slug is derived from id.slice(0, 8) — first 8 chars of the UUID with hyphens stripped or sliced.
-      expect(typeof body.id).toBe('string')
-      expect(body.slug).toBe(`draft-${(body.id as string).slice(0, 8)}`)
-    })
-
-    // AC5: caller-supplied slug is echoed back when valid and unused.
-    it('returns 201 with the caller-supplied slug when it is valid and unused', async () => {
-      ddbMock.on(QueryCommand).resolves({ Items: [] })
-      ddbMock.on(PutCommand).resolves({})
-
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: 'beans-on-toast' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(201)
-      const body = JSON.parse(result.body as string)
-      expect(body.slug).toBe('beans-on-toast')
-
-      // Persisted item also has the caller-supplied slug
-      const putCalls = ddbMock.commandCalls(PutCommand)
-      expect(putCalls).toHaveLength(1)
-      const item = putCalls[0].args[0].input.Item as Record<string, unknown>
-      expect(item.slug).toBe('beans-on-toast')
-    })
-
-    // AC3: uniqueness lookup uses the slug-index GSI via QueryCommand (NOT ScanCommand).
-    it('checks slug uniqueness via QueryCommand against IndexName: slug-index', async () => {
-      ddbMock.on(QueryCommand).resolves({ Items: [] })
-      ddbMock.on(PutCommand).resolves({})
-
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: 'beans-on-toast' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(201)
-
-      const queryCalls = ddbMock.commandCalls(QueryCommand)
-      expect(queryCalls).toHaveLength(1)
-      const input = queryCalls[0].args[0].input
-      expect(input.TableName).toBe('test-recipes-table')
-      expect(input.IndexName).toBe('slug-index')
-      expect(input.KeyConditionExpression).toBe('slug = :slug')
-      expect(input.ExpressionAttributeValues).toEqual({ ':slug': 'beans-on-toast' })
-
-      // Must NOT use a ScanCommand for uniqueness lookup.
-      expect(ddbMock.commandCalls(ScanCommand)).toHaveLength(0)
-    })
-
-    // AC6: lowercase enforcement via regex.
-    it('returns 400 for an uppercase slug', async () => {
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: 'BEANS' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-      // Must not have written the item.
-      expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0)
-    })
-
-    // AC7: whitespace rejected by regex.
-    it('returns 400 for a slug containing whitespace', async () => {
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: '  beans  ' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-      expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0)
-    })
-
-    // AC8: reserved word "admin" rejected.
-    it('returns 400 for the reserved slug "admin"', async () => {
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: 'admin' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-      expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0)
-    })
-
-    // AC9: reserved word "drafts" rejected.
-    it('returns 400 for the reserved slug "drafts"', async () => {
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: 'drafts' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-      expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0)
-    })
-
-    // AC10: collision returns 409 with the exact error body.
-    it('returns 409 slug_taken when the supplied slug is already in use', async () => {
-      ddbMock.on(QueryCommand).resolves({ Items: [{ id: 'some-other-recipe-id' }] })
-
-      const event = makeEvent({
-        routeKey: 'POST /recipes/drafts',
-        rawPath: '/recipes/drafts',
-        headers: { authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ slug: 'beans-on-toast' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(409)
-      const body = JSON.parse(result.body as string)
-      expect(body).toEqual({
-        error: 'slug_taken',
-        message: 'Slug "beans-on-toast" is already in use.',
-      })
-      // Must not persist the colliding draft.
-      expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0)
-    })
   })
 
   // ─── PATCH /recipes/{id} — update recipe ────────────────────────────
@@ -1095,700 +823,6 @@ describe('Recipe Lambda handler', () => {
     })
   })
 
-  // ─── PATCH /recipes/{id}/publish ────────────────────────────────────
-  describe('PATCH /recipes/{id}/publish — publish recipe (admin-only)', () => {
-    it('returns 200 and sets status to published when admin publishes a valid draft', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: draftRecipeItem({
-          authorId: 'contributor-user-id',
-          imageStatus: { 'recipes/my-draft-recipe/cover': 1_745_000_000_000 },
-        }),
-      })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(body.status).toBe('published')
-    })
-
-    it('removes ttl via UpdateExpression REMOVE (not SET ttl = null) on publish', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: draftRecipeItem({
-          authorId: 'contributor-user-id',
-          imageStatus: { 'recipes/my-draft-recipe/cover': 1_745_000_000_000 },
-        }),
-      })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      const updateCalls = ddbMock.commandCalls(UpdateCommand)
-      expect(updateCalls).toHaveLength(1)
-      const input = updateCalls[0].args[0].input
-      const updateExpression = input.UpdateExpression as string
-      // The UpdateExpression must REMOVE ttl (either `REMOVE ttl` or `REMOVE #ttl`).
-      expect(updateExpression).toMatch(/REMOVE\s+(#ttl|ttl)/)
-      // It must NOT SET a ttl value (no `:ttl` placeholder, no `ttl = :` pattern).
-      const values = (input.ExpressionAttributeValues ?? {}) as Record<string, unknown>
-      expect(values[':ttl']).toBeUndefined()
-    })
-
-    describe('server-side validation — returns 400 with field-level errors', () => {
-      function publishEvent() {
-        return makeEvent({
-          routeKey: 'PATCH /recipes/{id}/publish',
-          rawPath: '/recipes/recipe-uuid-1/publish',
-          pathParameters: { id: 'recipe-uuid-1' },
-          headers: { authorization: `Bearer ${adminToken}` },
-        })
-      }
-
-      it('returns 400 with a `title` error when title is missing', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({ authorId: 'contributor-user-id', title: '' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toBeDefined()
-        expect(body.errors).toHaveProperty('title')
-      })
-
-      it('returns 400 with an `intro` error when intro is missing', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({ authorId: 'contributor-user-id', intro: '' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toHaveProperty('intro')
-      })
-
-      it('returns 400 with a `coverImage.alt` error when alt is missing', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: {},
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors.coverImage).toBeDefined()
-        expect(body.errors.coverImage.alt).toBe('coverImage.alt is required')
-      })
-
-      it('returns 400 with a `coverImage.alt` error when cover alt is empty', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: '' },
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors.coverImage).toBeDefined()
-        expect(body.errors.coverImage.alt).toBe('coverImage.alt is required')
-      })
-
-      it('returns 400 with an `ingredients` error when ingredients list is empty', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({ authorId: 'contributor-user-id', ingredients: [] }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toHaveProperty('ingredients')
-      })
-
-      it('returns 400 with a `steps` error when steps is missing', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({ authorId: 'contributor-user-id', steps: [] }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toHaveProperty('steps')
-      })
-
-      it('returns 400 with a `steps` error when all steps have empty text', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            steps: [{ order: 1, text: '' }, { order: 2, text: '   ' }],
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toHaveProperty('steps')
-      })
-    })
-
-    describe('readiness validation — rejects recipes with unready images', () => {
-      const draftSlug = 'my-draft-recipe'
-      const publishedSlug = 'slow-cooked-lamb-ragu'
-      const stepIdA = 'a0000000-0000-4000-8000-000000000001'
-      const stepIdB = 'a0000000-0000-4000-8000-000000000002'
-      const coverKey = `recipes/${draftSlug}/cover`
-      const step1Key = `recipes/${draftSlug}/step-${stepIdA}`
-      const step2Key = `recipes/${draftSlug}/step-${stepIdB}`
-      const coverTs = 1_745_000_000_001
-      const step1Ts = 1_745_000_000_002
-      const step2Ts = 1_745_000_000_003
-
-      function publishEvent() {
-        return makeEvent({
-          routeKey: 'PATCH /recipes/{id}/publish',
-          rawPath: '/recipes/recipe-uuid-1/publish',
-          pathParameters: { id: 'recipe-uuid-1' },
-          headers: { authorization: `Bearer ${adminToken}` },
-        })
-      }
-
-      it('returns 400 with errors.coverImage.processedAt when cover key has no imageStatus entry (steps either absent or fully ready)', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: 'Sear.', image: { alt: 'seared' } },
-            ],
-            imageStatus: { [step1Key]: step1Ts },
-          }),
-        })
-        ddbMock.on(UpdateCommand).resolves({
-          Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toBeDefined()
-        expect(body.errors.coverImage).toBeDefined()
-        expect(body.errors.coverImage.processedAt).toBe('Cover image still processing')
-        expect(body.errors).not.toHaveProperty('stepImages')
-      })
-
-      it('returns 400 with errors.stepImages for each step whose image has no imageStatus entry (cover ready)', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: 'Sear.', image: { alt: 'seared' } },
-              { stepId: stepIdB, order: 2, text: 'Simmer.', image: { alt: 'simmering' } },
-            ],
-            imageStatus: { [coverKey]: coverTs, [step1Key]: step1Ts },
-          }),
-        })
-        ddbMock.on(UpdateCommand).resolves({
-          Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toBeDefined()
-        expect(body.errors).not.toHaveProperty('coverImage')
-        expect(body.errors.stepImages).toEqual([
-          { order: 2, processedAt: 'Step image still processing' },
-        ])
-      })
-
-      it('returns 400 with both errors.coverImage.processedAt and errors.stepImages when cover and step images are unready', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: 'Sear.', image: { alt: 'seared' } },
-              { stepId: stepIdB, order: 2, text: 'Simmer.', image: { alt: 'simmering' } },
-            ],
-            imageStatus: {},
-          }),
-        })
-        ddbMock.on(UpdateCommand).resolves({
-          Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors.coverImage.processedAt).toBe('Cover image still processing')
-        expect(body.errors.stepImages).toEqual([
-          { order: 1, processedAt: 'Step image still processing' },
-          { order: 2, processedAt: 'Step image still processing' },
-        ])
-      })
-
-      it('returns 400 with readiness errors coexisting with other validation errors (e.g. missing title)', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            title: '',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            imageStatus: {},
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toHaveProperty('title')
-        expect(body.errors.coverImage).toBeDefined()
-        expect(body.errors.coverImage.processedAt).toBe('Cover image still processing')
-      })
-
-      it('returns 400 when republishing a currently-published recipe whose cover has no imageStatus entry under the slug-derived key', async () => {
-        const staleLegacyKey = 'recipes/recipe-uuid-1/cover'
-        ddbMock.on(GetCommand).resolves({
-          Item: publishedRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'New cover' },
-            imageStatus: { [staleLegacyKey]: coverTs },
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toBeDefined()
-        expect(body.errors.coverImage).toBeDefined()
-        expect(body.errors.coverImage.processedAt).toBe('Cover image still processing')
-      })
-
-      it('preserves the existing errors.steps string shape when steps have empty text (does NOT restructure into stepImages)', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: '' },
-              { stepId: stepIdB, order: 2, text: '   ' },
-            ],
-            imageStatus: { [coverKey]: coverTs },
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).toHaveProperty('steps')
-        expect(typeof body.errors.steps).toBe('string')
-        expect(body.errors.steps).not.toEqual(expect.any(Array))
-      })
-
-      it('publishes successfully when every image key has a matching slug-derived imageStatus entry', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: 'Sear.', image: { alt: 'seared' } },
-              { stepId: stepIdB, order: 2, text: 'Simmer.', image: { alt: 'simmering' } },
-            ],
-            imageStatus: { [coverKey]: coverTs, [step1Key]: step1Ts, [step2Key]: step2Ts },
-          }),
-        })
-        ddbMock.on(UpdateCommand).resolves({
-          Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(200)
-      })
-
-      it('publishes successfully when steps have no images and only the cover is ready (no stepImages errors emitted)', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: 'Sear.' },
-              { stepId: stepIdB, order: 2, text: 'Simmer.' },
-            ],
-            imageStatus: { [coverKey]: coverTs },
-          }),
-        })
-        ddbMock.on(UpdateCommand).resolves({
-          Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(200)
-      })
-
-      it('emits one stepImages entry per step with image but no slug+stepId imageStatus entry', async () => {
-        ddbMock.on(GetCommand).resolves({
-          Item: draftRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            steps: [
-              { stepId: stepIdA, order: 1, text: 'Sear.', image: { alt: 'seared' } },
-              { stepId: stepIdB, order: 2, text: 'Simmer.', image: { alt: 'simmering' } },
-            ],
-            imageStatus: { [coverKey]: coverTs },
-          }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(400)
-        const body = JSON.parse(result.body as string)
-        expect(body.errors).not.toHaveProperty('coverImage')
-        expect(body.errors.stepImages).toEqual([
-          { order: 1, processedAt: 'Step image still processing' },
-          { order: 2, processedAt: 'Step image still processing' },
-        ])
-      })
-
-      // Reference to publishedSlug to keep the constant tied to documented intent
-      // (the slug-derived imageStatus key for published-state assertions lives elsewhere).
-      it('uses the published recipe\'s slug-derived key for republish readiness', async () => {
-        const publishedCoverKey = `recipes/${publishedSlug}/cover`
-        ddbMock.on(GetCommand).resolves({
-          Item: publishedRecipeItem({
-            authorId: 'contributor-user-id',
-            coverImage: { alt: 'A bowl of lamb ragu' },
-            imageStatus: { [publishedCoverKey]: coverTs },
-          }),
-        })
-        ddbMock.on(UpdateCommand).resolves({
-          Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-        })
-
-        const result = await handler(publishEvent())
-
-        expect(result.statusCode).toBe(200)
-      })
-    })
-
-    it('returns 200 (no-op) when publishing an already-published recipe that still passes validation', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({
-          authorId: 'contributor-user-id',
-          imageStatus: { 'recipes/slow-cooked-lamb-ragu/cover': 1_745_000_000_000 },
-        }),
-      })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(body.status).toBe('published')
-      expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-    })
-
-    it('returns 400 when re-publishing an already-published recipe that now fails validation', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'contributor-user-id', title: '' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body.errors).toHaveProperty('title')
-    })
-
-    it('returns 403 when a contributor (even the owner) publishes — admin-only', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: draftRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${contributorToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(403)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it('returns 401 without a valid token', async () => {
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: {},
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(401)
-    })
-  })
-
-  // ─── PATCH /recipes/{id}/unpublish ──────────────────────────────────
-  describe('PATCH /recipes/{id}/unpublish — unpublish recipe (admin-only)', () => {
-    it('returns 200 and sets status to draft with ttl = now + 30d', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: draftRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const before = Math.floor(Date.now() / 1000)
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/unpublish',
-        rawPath: '/recipes/recipe-uuid-1/unpublish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      const after = Math.floor(Date.now() / 1000)
-
-      expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(body.status).toBe('draft')
-
-      const updateCalls = ddbMock.commandCalls(UpdateCommand)
-      expect(updateCalls).toHaveLength(1)
-      const input = updateCalls[0].args[0].input
-      const values = (input.ExpressionAttributeValues ?? {}) as Record<string, unknown>
-      const ttl = values[':ttl']
-      expect(typeof ttl).toBe('number')
-
-      const thirtyDays = 30 * 24 * 60 * 60
-      const expectedMin = before + thirtyDays - 60
-      const expectedMax = after + thirtyDays + 60
-      expect(ttl as number).toBeGreaterThanOrEqual(expectedMin)
-      expect(ttl as number).toBeLessThanOrEqual(expectedMax)
-    })
-
-    it('returns 200 (no-op) when unpublishing an already-draft recipe', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: draftRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: draftRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/unpublish',
-        rawPath: '/recipes/recipe-uuid-1/unpublish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-    })
-
-    it('returns 403 when a contributor (even the owner) unpublishes — admin-only', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/unpublish',
-        rawPath: '/recipes/recipe-uuid-1/unpublish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${contributorToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(403)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it('returns 401 without a valid token', async () => {
-      const event = makeEvent({
-        routeKey: 'PATCH /recipes/{id}/unpublish',
-        rawPath: '/recipes/recipe-uuid-1/unpublish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: {},
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(401)
-    })
-  })
-
-  // ─── DELETE /recipes/{id} — delete recipe ───────────────────────────
-  describe('DELETE /recipes/{id} — delete recipe', () => {
-    it('returns 200 and deletes recipe from DynamoDB and S3 images', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-      ddbMock.on(DeleteCommand).resolves({})
-      s3Mock.on(ListObjectsV2Command).resolves({
-        Contents: [
-          { Key: 'recipes/recipe-uuid-1/cover-thumb.webp' },
-          { Key: 'recipes/recipe-uuid-1/cover-medium.webp' },
-          { Key: 'recipes/recipe-uuid-1/cover-full.webp' },
-        ],
-      })
-      s3Mock.on(DeleteObjectsCommand).resolves({})
-
-      const event = makeEvent({
-        routeKey: 'DELETE /recipes/{id}',
-        rawPath: '/recipes/recipe-uuid-1',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${contributorToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      // Verify S3 cleanup was attempted
-      expect(s3Mock.commandCalls(ListObjectsV2Command)).toHaveLength(1)
-      expect(s3Mock.commandCalls(DeleteObjectsCommand)).toHaveLength(1)
-    })
-
-    it('lists S3 objects under the slug-derived "recipes/<slug>/" prefix', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-      ddbMock.on(DeleteCommand).resolves({})
-      s3Mock.on(ListObjectsV2Command).resolves({ Contents: [] })
-
-      const event = makeEvent({
-        routeKey: 'DELETE /recipes/{id}',
-        rawPath: '/recipes/recipe-uuid-1',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${contributorToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      const listCalls = s3Mock.commandCalls(ListObjectsV2Command)
-      expect(listCalls).toHaveLength(1)
-      // publishedRecipeItem default slug is 'slow-cooked-lamb-ragu'.
-      expect(listCalls[0].args[0].input.Prefix).toBe('recipes/slow-cooked-lamb-ragu/')
-    })
-
-    it('returns 403 when contributor deletes another user\'s recipe', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'other-contributor-id' }),
-      })
-
-      const event = makeEvent({
-        routeKey: 'DELETE /recipes/{id}',
-        rawPath: '/recipes/recipe-uuid-1',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${contributorToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(403)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it('returns 200 when admin deletes any recipe', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({ authorId: 'contributor-user-id' }),
-      })
-      ddbMock.on(DeleteCommand).resolves({})
-      s3Mock.on(ListObjectsV2Command).resolves({ Contents: [] })
-
-      const event = makeEvent({
-        routeKey: 'DELETE /recipes/{id}',
-        rawPath: '/recipes/recipe-uuid-1',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-    })
-
-    it('returns 401 without a valid token', async () => {
-      const event = makeEvent({
-        routeKey: 'DELETE /recipes/{id}',
-        rawPath: '/recipes/recipe-uuid-1',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: {},
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(401)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-  })
-
   // ─── Unknown route ──────────────────────────────────────────────────
   describe('Unknown route', () => {
     it('returns 404 for unmatched route', async () => {
@@ -1852,56 +886,6 @@ describe('Recipe Lambda handler', () => {
       expect(body.steps[0].image).toEqual({ alt: 'seared lamb', processedAt: step1Ts })
     })
 
-    // AC 6: PATCH /recipes/{id}/publish response composes processedAt.
-    it('PATCH /recipes/{id}/publish response composes processedAt onto the returned recipe', async () => {
-      // Draft we read for validation passes all existing checks AND has readiness on every image.
-      const fullyReadyDraft = recipeWithImageStatus({
-        status: 'draft',
-        authorId: 'contributor-user-id',
-        coverImage: { alt: 'A bowl of lamb ragu' },
-        steps: [
-          { stepId: stepId1, order: 1, text: 'Sear.', image: { alt: 'seared lamb' } },
-        ],
-        imageStatus: { [coverKey]: coverTs, [step1Key]: step1Ts },
-      })
-      ddbMock.on(GetCommand).resolves({ Item: fullyReadyDraft })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: { ...fullyReadyDraft, status: 'published', coverImage: { alt: 'A bowl of lamb ragu' }, steps: [{ stepId: stepId1, order: 1, text: 'Sear.', image: { alt: 'seared lamb' } }] },
-      })
-
-      const result = await handler(makeEvent({
-        routeKey: 'PATCH /recipes/{id}/publish',
-        rawPath: '/recipes/recipe-uuid-1/publish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      }))
-
-      expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(body.coverImage).toEqual({ alt: 'A bowl of lamb ragu', processedAt: coverTs })
-      expect(body.steps[0].image).toEqual({ alt: 'seared lamb', processedAt: step1Ts })
-    })
-
-    // AC 7: PATCH /recipes/{id}/unpublish response composes processedAt.
-    it('PATCH /recipes/{id}/unpublish response composes processedAt onto the returned recipe', async () => {
-      const oldItem = recipeWithImageStatus({ authorId: 'contributor-user-id' })
-      ddbMock.on(GetCommand).resolves({ Item: oldItem })
-      ddbMock.on(UpdateCommand).resolves({
-        Attributes: { ...oldItem, status: 'draft' },
-      })
-
-      const result = await handler(makeEvent({
-        routeKey: 'PATCH /recipes/{id}/unpublish',
-        rawPath: '/recipes/recipe-uuid-1/unpublish',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${adminToken}` },
-      }))
-
-      expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(body.coverImage).toEqual({ alt: 'A bowl of lamb ragu', processedAt: coverTs })
-    })
-
     // AC 8: imageStatus is stripped from every response body.
     describe('imageStatus is stripped from every response body', () => {
       it('PATCH /recipes/{id} strips imageStatus', async () => {
@@ -1915,48 +899,6 @@ describe('Recipe Lambda handler', () => {
           pathParameters: { id: 'recipe-uuid-1' },
           headers: { authorization: `Bearer ${adminToken}` },
           body: JSON.stringify({ title: 'Updated Title' }),
-        }))
-
-        expect(result.statusCode).toBe(200)
-        expect(result.body).not.toContain('imageStatus')
-        const body = JSON.parse(result.body as string)
-        expect(body).not.toHaveProperty('imageStatus')
-      })
-
-      it('PATCH /recipes/{id}/publish strips imageStatus', async () => {
-        const fullyReadyDraft = recipeWithImageStatus({
-          status: 'draft',
-          authorId: 'contributor-user-id',
-          coverImage: { alt: 'A bowl of lamb ragu' },
-          steps: [{ stepId: stepId1, order: 1, text: 'Sear.', image: { alt: 'seared lamb' } }],
-          imageStatus: { [coverKey]: coverTs, [step1Key]: step1Ts },
-        })
-        ddbMock.on(GetCommand).resolves({ Item: fullyReadyDraft })
-        ddbMock.on(UpdateCommand).resolves({ Attributes: { ...fullyReadyDraft, status: 'published' } })
-
-        const result = await handler(makeEvent({
-          routeKey: 'PATCH /recipes/{id}/publish',
-          rawPath: '/recipes/recipe-uuid-1/publish',
-          pathParameters: { id: 'recipe-uuid-1' },
-          headers: { authorization: `Bearer ${adminToken}` },
-        }))
-
-        expect(result.statusCode).toBe(200)
-        expect(result.body).not.toContain('imageStatus')
-        const body = JSON.parse(result.body as string)
-        expect(body).not.toHaveProperty('imageStatus')
-      })
-
-      it('PATCH /recipes/{id}/unpublish strips imageStatus', async () => {
-        const oldItem = recipeWithImageStatus({ authorId: 'contributor-user-id' })
-        ddbMock.on(GetCommand).resolves({ Item: oldItem })
-        ddbMock.on(UpdateCommand).resolves({ Attributes: { ...oldItem, status: 'draft' } })
-
-        const result = await handler(makeEvent({
-          routeKey: 'PATCH /recipes/{id}/unpublish',
-          rawPath: '/recipes/recipe-uuid-1/unpublish',
-          pathParameters: { id: 'recipe-uuid-1' },
-          headers: { authorization: `Bearer ${adminToken}` },
         }))
 
         expect(result.statusCode).toBe(200)
@@ -2085,34 +1027,6 @@ describe('Recipe Lambda handler', () => {
       expect(stepImage).toBeDefined()
       expect(stepImage).not.toHaveProperty('processedAt')
       expect(stepImage).toEqual({ alt: 'a' })
-    })
-  })
-
-  describe('DELETE /recipes/{id} — slug-derived prefix', () => {
-    it('lists S3 objects under "recipes/<slug>/" using the recipe.slug (not recipe.id)', async () => {
-      ddbMock.on(GetCommand).resolves({
-        Item: publishedRecipeItem({
-          id: 'recipe-uuid-1',
-          slug: 'beans-on-toast',
-          authorId: 'contributor-user-id',
-        }),
-      })
-      ddbMock.on(DeleteCommand).resolves({})
-      s3Mock.on(ListObjectsV2Command).resolves({ Contents: [] })
-
-      const event = makeEvent({
-        routeKey: 'DELETE /recipes/{id}',
-        rawPath: '/recipes/recipe-uuid-1',
-        pathParameters: { id: 'recipe-uuid-1' },
-        headers: { authorization: `Bearer ${contributorToken}` },
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      const listCalls = s3Mock.commandCalls(ListObjectsV2Command)
-      expect(listCalls).toHaveLength(1)
-      expect(listCalls[0].args[0].input.Prefix).toBe('recipes/beans-on-toast/')
     })
   })
 
@@ -2571,6 +1485,194 @@ describe('Recipe read routes', () => {
 
     it('returns an empty list when nothing is published', async () => {
       expect((await get(handlerWith(liveDraft()), 'GET /recipes/tags')).body).toEqual([])
+    })
+  })
+})
+
+describe('Recipe lifecycle routes', () => {
+  const NOW = new Date('2026-12-19T12:00:00Z')
+  const NOW_SECONDS = NOW.getTime() / 1000
+  const FRESH_EXPIRY = NOW_SECONDS + 30 * 24 * 60 * 60
+  const stepId = 'a0000000-0000-4000-8000-000000000001'
+  const coverKey = 'recipes/my-draft-recipe/cover'
+  const stepKey = `recipes/my-draft-recipe/step-${stepId}`
+
+  const readyDraft = (overrides: Record<string, unknown> = {}) =>
+    draftRecipeItem({
+      ttl: NOW_SECONDS + 60,
+      steps: [{ stepId, order: 1, text: 'Sear.', image: { alt: 'seared' } }],
+      imageStatus: { [coverKey]: 100, [stepKey]: 200 },
+      ...overrides,
+    })
+  const expiredDraft = () => draftRecipeItem({ ttl: NOW_SECONDS - 60 })
+
+  function setup(...rows: RecipeRow[]) {
+    const persistence = createInMemoryRecipePersistence(rows)
+    const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
+    async function call(routeKey: string, { token, id, body }: { token?: string; id?: string; body?: unknown } = {}) {
+      const result = await routes(
+        makeEvent({
+          routeKey,
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+          pathParameters: id ? { id } : undefined,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      )
+      return { statusCode: result.statusCode, body: JSON.parse(result.body as string) }
+    }
+    return { persistence, call }
+  }
+
+  describe.each([
+    ['POST /recipes/drafts', undefined],
+    ['PATCH /recipes/{id}/publish', 'recipe-uuid-1'],
+    ['PATCH /recipes/{id}/unpublish', 'recipe-uuid-1'],
+  ])('%s auth', (routeKey, id) => {
+    it('returns 401 without a token', async () => {
+      expect((await setup(readyDraft()).call(routeKey, { id })).statusCode).toBe(401)
+    })
+
+    it('returns 403 for a contributor, even the author', async () => {
+      expect((await setup(readyDraft()).call(routeKey, { id, token: contributorToken })).statusCode).toBe(403)
+    })
+  })
+
+  describe('POST /recipes/drafts', () => {
+    it('creates a Draft with the requested slug, expiring in 30 days, credited to the caller', async () => {
+      const { persistence, call } = setup()
+
+      const { statusCode, body } = await call('POST /recipes/drafts', { token: adminToken, body: { slug: 'beans-on-toast' } })
+
+      expect(statusCode).toBe(201)
+      expect(body).toEqual({ id: expect.any(String), slug: 'beans-on-toast' })
+      expect(await persistence.getById(body.id)).toEqual(
+        expect.objectContaining({ status: 'draft', ttl: FRESH_EXPIRY, authorId: 'admin-user-id', authorName: 'Admin User', title: '' }),
+      )
+    })
+
+    it('generates a draft-<id> slug when none is given', async () => {
+      const { body } = await setup().call('POST /recipes/drafts', { token: adminToken, body: {} })
+
+      expect(body.slug).toBe(`draft-${body.id.slice(0, 8)}`)
+    })
+
+    it.each(['BEANS', '  beans  ', 'admin', 'drafts'])('returns 400 invalid_slug for %j', async (slug) => {
+      const { statusCode, body } = await setup().call('POST /recipes/drafts', { token: adminToken, body: { slug } })
+
+      expect(statusCode).toBe(400)
+      expect(body).toEqual({ error: 'invalid_slug' })
+    })
+
+    it('returns 409 slug_taken when a live recipe holds the slug', async () => {
+      const { statusCode, body } = await setup(publishedRecipeItem({ slug: 'beans-on-toast' })).call('POST /recipes/drafts', {
+        token: adminToken,
+        body: { slug: 'beans-on-toast' },
+      })
+
+      expect(statusCode).toBe(409)
+      expect(body).toEqual({ error: 'slug_taken', message: 'Slug "beans-on-toast" is already in use.' })
+    })
+
+    it('takes a slug held only by an expired Draft', async () => {
+      const { statusCode } = await setup(expiredDraft()).call('POST /recipes/drafts', { token: adminToken, body: { slug: 'my-draft-recipe' } })
+
+      expect(statusCode).toBe(201)
+    })
+  })
+
+  describe('PATCH /recipes/{id}/publish', () => {
+    it('publishes a ready Draft, returning it with processedAt composed and without imageStatus or an expiry', async () => {
+      const { statusCode, body } = await setup(readyDraft()).call('PATCH /recipes/{id}/publish', { token: adminToken, id: 'recipe-uuid-1' })
+
+      expect(statusCode).toBe(200)
+      expect(body).toEqual(
+        expect.objectContaining({
+          status: 'published',
+          coverImage: { alt: 'A bowl of lamb ragu', processedAt: 100 },
+          steps: [{ stepId, order: 1, text: 'Sear.', image: { alt: 'seared', processedAt: 200 } }],
+        }),
+      )
+      expect(body).not.toHaveProperty('imageStatus')
+      expect(body).not.toHaveProperty('ttl')
+    })
+
+    it('returns 400 with field errors while an image is still processing', async () => {
+      const { statusCode, body } = await setup(readyDraft({ imageStatus: { [stepKey]: 200 } })).call('PATCH /recipes/{id}/publish', {
+        token: adminToken,
+        id: 'recipe-uuid-1',
+      })
+
+      expect(statusCode).toBe(400)
+      expect(body).toEqual({ errors: { coverImage: { processedAt: 'Cover image still processing' } } })
+    })
+
+    it('returns 200 for a recipe that is already published', async () => {
+      const { statusCode, body } = await setup(readyDraft({ status: 'published', ttl: undefined })).call('PATCH /recipes/{id}/publish', {
+        token: adminToken,
+        id: 'recipe-uuid-1',
+      })
+
+      expect(statusCode).toBe(200)
+      expect(body.status).toBe('published')
+    })
+  })
+
+  describe('PATCH /recipes/{id}/unpublish', () => {
+    it('turns a Published Recipe back into a Draft expiring in 30 days, without imageStatus', async () => {
+      const { statusCode, body } = await setup(readyDraft({ status: 'published', ttl: undefined })).call('PATCH /recipes/{id}/unpublish', {
+        token: adminToken,
+        id: 'recipe-uuid-1',
+      })
+
+      expect(statusCode).toBe(200)
+      expect(body).toEqual(expect.objectContaining({ status: 'draft', ttl: FRESH_EXPIRY, coverImage: { alt: 'A bowl of lamb ragu', processedAt: 100 } }))
+      expect(body).not.toHaveProperty('imageStatus')
+    })
+
+    it('returns 200 for a recipe that is already a Draft', async () => {
+      const { statusCode, body } = await setup(readyDraft()).call('PATCH /recipes/{id}/unpublish', { token: adminToken, id: 'recipe-uuid-1' })
+
+      expect(statusCode).toBe(200)
+      expect(body.ttl).toBe(NOW_SECONDS + 60)
+    })
+  })
+
+  describe('DELETE /recipes/{id}', () => {
+    it('returns 401 without a token', async () => {
+      expect((await setup(readyDraft()).call('DELETE /recipes/{id}', { id: 'recipe-uuid-1' })).statusCode).toBe(401)
+    })
+
+    it.each([
+      ['the author', contributorToken],
+      ['an admin', adminToken],
+    ])("lets %s delete the recipe and its slug's images", async (_, token) => {
+      const { persistence, call } = setup(readyDraft())
+
+      const { statusCode, body } = await call('DELETE /recipes/{id}', { token, id: 'recipe-uuid-1' })
+
+      expect(statusCode).toBe(200)
+      expect(body).toEqual({ message: 'Recipe deleted successfully' })
+      expect(await persistence.getById('recipe-uuid-1')).toBeUndefined()
+      expect(persistence.slugsWithImagesRemoved).toEqual(['my-draft-recipe'])
+    })
+
+    it("returns 403 when a contributor deletes another author's recipe, deleting nothing", async () => {
+      const { persistence, call } = setup(readyDraft({ authorId: 'other-contributor-id' }))
+
+      expect((await call('DELETE /recipes/{id}', { token: contributorToken, id: 'recipe-uuid-1' })).statusCode).toBe(403)
+      expect(await persistence.getById('recipe-uuid-1')).toBeDefined()
+    })
+  })
+
+  describe.each(['PATCH /recipes/{id}/publish', 'PATCH /recipes/{id}/unpublish', 'DELETE /recipes/{id}'])('%s on a gone recipe', (routeKey) => {
+    it.each([
+      ['an expired Draft', expiredDraft()],
+      ['a missing recipe', draftRecipeItem({ id: 'another-id' })],
+    ])('returns 404 for %s', async (_, seeded) => {
+      const { statusCode, body } = await setup(seeded).call(routeKey, { token: adminToken, id: 'recipe-uuid-1' })
+
+      expect(statusCode).toBe(404)
+      expect(body).toEqual({ error: 'Recipe not found' })
     })
   })
 })

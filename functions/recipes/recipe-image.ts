@@ -19,7 +19,9 @@ const STEP_SLOT_PREFIX = 'step-'
 
 const slotName = (slot: Slot): string => (slot.kind === 'cover' ? 'cover' : `${STEP_SLOT_PREFIX}${slot.stepId}`)
 
-export const uploadKey = (image: RecipeImage): string => `${UPLOAD_PREFIX}${image.slug}/${slotName(image.slot)}`
+export const uploadPrefix = (slug: string): string => `${UPLOAD_PREFIX}${slug}/`
+
+export const uploadKey = (image: RecipeImage): string => `${uploadPrefix(image.slug)}${slotName(image.slot)}`
 
 export const processedPrefix = (slug: string): string => `${PROCESSED_PREFIX}${slug}/`
 

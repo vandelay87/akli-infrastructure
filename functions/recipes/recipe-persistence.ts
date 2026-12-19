@@ -27,12 +27,38 @@ export interface Recipe {
   readonly [attribute: string]: unknown
 }
 
+export type Precondition =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'live'; readonly nowSeconds: number }
+  | { readonly kind: 'expired_draft'; readonly nowSeconds: number }
+
+export interface RecipeChange {
+  readonly set: RecipeRow
+  readonly remove?: readonly string[]
+}
+
+export type CommitResult = { readonly committed: true; readonly recipe: Recipe } | { readonly committed: false }
+
 export interface RecipePersistence {
   getById(id: string): Promise<Recipe | undefined>
   findBySlug(slug: string): Promise<Recipe[]>
   queryByStatus(status: RecipeStatus): Promise<Recipe[]>
   queryByAuthor(authorId: string): Promise<Recipe[]>
   publishedTags(): Promise<string[][]>
+  commit(id: string, change: RecipeChange, precondition: Precondition): Promise<CommitResult>
+  deleteRow(id: string, precondition: Precondition): Promise<boolean>
+  removeImagesOf(slug: string): Promise<void>
+}
+
+export function holds(precondition: Precondition, row: RecipeRow | undefined): boolean {
+  switch (precondition.kind) {
+    case 'absent':
+      return row === undefined
+    case 'live':
+      return row !== undefined && (typeof row.ttl !== 'number' || row.ttl > precondition.nowSeconds)
+    case 'expired_draft':
+      return row?.status === 'draft' && typeof row.ttl === 'number' && row.ttl <= precondition.nowSeconds
+  }
 }
 
 export function tagsOf(tags: unknown): string[] {

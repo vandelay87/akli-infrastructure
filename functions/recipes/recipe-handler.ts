@@ -1,38 +1,26 @@
-import { randomUUID } from 'node:crypto'
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { S3Client, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3'
+import { S3Client, DeleteObjectsCommand } from '@aws-sdk/client-s3'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import {
   isValidSlug,
   isValidStepId,
   processedKey,
-  processedPrefix,
   variantKeys,
   coverImageOf,
   stepImageOf,
   type RecipeImage,
 } from './recipe-image'
-import { recipeFromRow, type Recipe } from './recipe-persistence'
+import { recipeFromRow, type Recipe, type RecipeStatus } from './recipe-persistence'
 import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
-import { createRecipeStore, type RecipeStore } from './recipe-store'
-import {
-  docClient,
-  getRecipeById,
-  queryRecipeIdsBySlug,
-  putRecipe,
-  updateRecipe,
-  deleteRecipe,
-} from './recipe-table'
+import { createRecipeStore, DRAFT_EXPIRY_SECONDS, type RecipeStore } from './recipe-store'
+import { docClient, getRecipeById, queryRecipeIdsBySlug, updateRecipe } from './recipe-table'
 
 const s3Client = new S3Client({})
 
 const IMAGE_BUCKET_NAME = process.env.IMAGE_BUCKET_NAME ?? ''
-const DRAFT_TTL_SECONDS = 30 * 24 * 60 * 60
 
-type RecipeStatus = 'draft' | 'published'
 const DRAFT: RecipeStatus = 'draft'
-const PUBLISHED: RecipeStatus = 'published'
 
 interface JwtPayload {
   readonly sub: string
@@ -118,7 +106,12 @@ export function createRecipeHandler(store: RecipeStore) {
 
 export const handler = createRecipeHandler(
   createRecipeStore({
-    persistence: createDynamoRecipePersistence({ client: docClient, tableName: process.env.TABLE_NAME ?? '' }),
+    persistence: createDynamoRecipePersistence({
+      client: docClient,
+      s3: s3Client,
+      tableName: process.env.TABLE_NAME ?? '',
+      bucketName: IMAGE_BUCKET_NAME,
+    }),
     clock: () => new Date(),
   }),
 )
@@ -138,15 +131,15 @@ async function route(store: RecipeStore, event: APIGatewayProxyEventV2): Promise
     case 'GET /me/recipes':
       return await handleListUserRecipes(store, event)
     case 'POST /recipes/drafts':
-      return await handleCreateDraft(event)
+      return await handleCreateDraft(store, event)
     case 'PATCH /recipes/{id}':
       return await handleUpdateRecipe(event)
     case 'PATCH /recipes/{id}/publish':
-      return await handlePublish(event)
+      return await handlePublish(store, event)
     case 'PATCH /recipes/{id}/unpublish':
-      return await handleUnpublish(event)
+      return await handleUnpublish(store, event)
     case 'DELETE /recipes/{id}':
-      return await handleDeleteRecipe(event)
+      return await handleDeleteRecipe(store, event)
     default:
       return json(404, { error: 'Not found' })
   }
@@ -189,48 +182,19 @@ async function handleListUserRecipes(store: RecipeStore, event: APIGatewayProxyE
   return json(200, await store.listByAuthor(payload.sub))
 }
 
-async function handleCreateDraft(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleCreateDraft(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const payload = decodeJwt(event)
   if (!payload) return json(401, { error: 'Unauthorised' })
   if (!isAdmin(event)) return json(403, { error: 'Forbidden' })
 
   const input = JSON.parse(event.body ?? '{}') as { slug?: unknown }
-  const id = randomUUID()
-  const requestedSlug = typeof input.slug === 'string' ? input.slug : undefined
+  const slug = typeof input.slug === 'string' ? input.slug : undefined
+  if (slug !== undefined && !isValidSlug(slug)) return json(400, { error: 'invalid_slug' })
 
-  let slug: string
-  if (requestedSlug !== undefined) {
-    if (!isValidSlug(requestedSlug)) return json(400, { error: 'invalid_slug' })
-    if (await slugExists(requestedSlug)) {
-      return json(409, { error: 'slug_taken', message: `Slug "${requestedSlug}" is already in use.` })
-    }
-    slug = requestedSlug
-  } else {
-    slug = `draft-${id.slice(0, 8)}`
-  }
+  const result = await store.create({ slug, author: { id: payload.sub, name: payload.name ?? payload.email ?? '' } })
+  if (result.outcome === 'slug_taken') return json(409, { error: 'slug_taken', message: `Slug "${slug}" is already in use.` })
 
-  const ttl = Math.floor(Date.now() / 1000) + DRAFT_TTL_SECONDS
-  const now = new Date().toISOString()
-
-  const item: Record<string, unknown> = {
-    id,
-    slug,
-    status: DRAFT,
-    ttl,
-    title: '',
-    intro: '',
-    ingredients: [],
-    steps: [],
-    imageStatus: {},
-    authorId: payload.sub,
-    authorName: payload.name ?? payload.email ?? '',
-    createdAt: now,
-    updatedAt: now,
-  }
-
-  await putRecipe(item)
-
-  return json(201, { id, slug })
+  return json(201, { id: result.recipe.id, slug: result.recipe.slug })
 }
 
 function droppedImages(oldItem: Record<string, unknown>, updates: Record<string, unknown>): RecipeImage[] {
@@ -352,7 +316,7 @@ async function handleUpdateRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
   expressionValues[':updatedAt'] = now
 
   const isDraft = existing.status === DRAFT
-  const refreshedTtl = Math.floor(Date.now() / 1000) + DRAFT_TTL_SECONDS
+  const refreshedTtl = Math.floor(Date.now() / 1000) + DRAFT_EXPIRY_SECONDS
   if (isDraft) {
     setParts.push('#ttl = :ttl')
     expressionNames['#ttl'] = 'ttl'
@@ -430,81 +394,7 @@ async function handleUpdateRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
   return json(200, recipeFromRow(newItem))
 }
 
-interface PublishErrors {
-  title?: string
-  intro?: string
-  coverImage?: { alt?: string; processedAt?: string }
-  ingredients?: string
-  steps?: string
-  stepImages?: Array<{ order: number; processedAt: string }>
-}
-
-function validatePublishInput(item: Record<string, unknown>): PublishErrors {
-  const errors: PublishErrors = {}
-
-  const title = item.title
-  if (typeof title !== 'string' || title.trim().length === 0) {
-    errors.title = 'title is required'
-  }
-
-  const intro = item.intro
-  if (typeof intro !== 'string' || intro.trim().length === 0) {
-    errors.intro = 'intro is required'
-  }
-
-  const slug = slugOf(item)
-  const imageStatus = imageStatusOf(item)
-  const coverImage = item.coverImage as { alt?: unknown } | undefined
-  const coverErrors: { alt?: string; processedAt?: string } = {}
-
-  const coverAlt = coverImage?.alt
-  if (typeof coverAlt !== 'string' || coverAlt.trim().length === 0) {
-    coverErrors.alt = 'coverImage.alt is required'
-  } else if (slug && imageStatus[processedKey(coverImageOf(slug))] === undefined) {
-    coverErrors.processedAt = 'Cover image still processing'
-  }
-
-  if (coverErrors.alt || coverErrors.processedAt) {
-    errors.coverImage = coverErrors
-  }
-
-  const ingredients = item.ingredients
-  if (!Array.isArray(ingredients) || ingredients.length === 0) {
-    errors.ingredients = 'At least one ingredient is required'
-  }
-
-  const steps = item.steps
-  if (!Array.isArray(steps) || steps.length === 0) {
-    errors.steps = 'At least one step is required'
-  } else {
-    const hasEmptyStep = steps.some((step) => {
-      const text = (step as { text?: unknown }).text
-      return typeof text !== 'string' || text.trim().length === 0
-    })
-    if (hasEmptyStep) {
-      errors.steps = 'Every step must have non-empty text'
-    }
-
-    const stepImageErrors: Array<{ order: number; processedAt: string }> = []
-    if (slug) {
-      for (const step of steps) {
-        const typedStep = step as { order?: unknown; stepId?: unknown; image?: unknown }
-        if (!typedStep.image || typeof typedStep.stepId !== 'string') continue
-        const stepKey = processedKey(stepImageOf(slug, typedStep.stepId))
-        if (imageStatus[stepKey] !== undefined) continue
-        const order = typeof typedStep.order === 'number' ? typedStep.order : 0
-        stepImageErrors.push({ order, processedAt: 'Step image still processing' })
-      }
-    }
-    if (stepImageErrors.length > 0) {
-      errors.stepImages = stepImageErrors
-    }
-  }
-
-  return errors
-}
-
-async function handlePublish(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handlePublish(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const payload = decodeJwt(event)
   if (!payload) return json(401, { error: 'Unauthorised' })
   if (!isAdmin(event)) return json(403, { error: 'Forbidden' })
@@ -512,29 +402,14 @@ async function handlePublish(event: APIGatewayProxyEventV2): Promise<APIGatewayP
   const id = event.pathParameters?.id
   if (!id) return json(400, { error: 'id is required' })
 
-  const existing = await getRecipeById(id)
-  if (!existing) return json(404, { error: 'Recipe not found' })
+  const result = await store.publish(id)
+  if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
+  if (result.outcome === 'invalid') return json(400, { errors: result.errors })
 
-  const errors = validatePublishInput(existing)
-  if (Object.keys(errors).length > 0) return json(400, { errors })
-
-  if (existing.status === PUBLISHED) {
-    return json(200, recipeFromRow(existing))
-  }
-
-  const now = new Date().toISOString()
-  const result = await updateRecipe({
-    Key: { id },
-    UpdateExpression: 'SET #status = :status, #updatedAt = :updatedAt REMOVE #ttl',
-    ExpressionAttributeNames: { '#status': 'status', '#updatedAt': 'updatedAt', '#ttl': 'ttl' },
-    ExpressionAttributeValues: { ':status': PUBLISHED, ':updatedAt': now },
-    ReturnValues: 'ALL_NEW',
-  })
-
-  return json(200, recipeFromRow(result.Attributes as Record<string, unknown>))
+  return json(200, result.recipe)
 }
 
-async function handleUnpublish(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleUnpublish(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const payload = decodeJwt(event)
   if (!payload) return json(401, { error: 'Unauthorised' })
   if (!isAdmin(event)) return json(403, { error: 'Forbidden' })
@@ -542,62 +417,27 @@ async function handleUnpublish(event: APIGatewayProxyEventV2): Promise<APIGatewa
   const id = event.pathParameters?.id
   if (!id) return json(400, { error: 'id is required' })
 
-  const existing = await getRecipeById(id)
-  if (!existing) return json(404, { error: 'Recipe not found' })
+  const result = await store.unpublish(id)
+  if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  if (existing.status === DRAFT) {
-    return json(200, recipeFromRow(existing))
-  }
-
-  const now = new Date().toISOString()
-  const ttl = Math.floor(Date.now() / 1000) + DRAFT_TTL_SECONDS
-  const result = await updateRecipe({
-    Key: { id },
-    UpdateExpression: 'SET #status = :status, #updatedAt = :updatedAt, #ttl = :ttl',
-    ExpressionAttributeNames: { '#status': 'status', '#updatedAt': 'updatedAt', '#ttl': 'ttl' },
-    ExpressionAttributeValues: { ':status': DRAFT, ':updatedAt': now, ':ttl': ttl },
-    ReturnValues: 'ALL_NEW',
-  })
-
-  return json(200, recipeFromRow(result.Attributes as Record<string, unknown>))
+  return json(200, result.recipe)
 }
 
-async function handleDeleteRecipe(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+async function handleDeleteRecipe(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const payload = decodeJwt(event)
   if (!payload) return json(401, { error: 'Unauthorised' })
 
   const id = event.pathParameters?.id
   if (!id) return json(400, { error: 'id is required' })
 
-  const existing = await getRecipeById(id)
-  if (!existing) return json(404, { error: 'Recipe not found' })
+  const existing = await store.getById(id)
+  if (existing.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  if (!isOwnerOrAdmin(existing.authorId as string, payload.sub, event)) {
+  if (!isOwnerOrAdmin(existing.recipe.authorId as string, payload.sub, event)) {
     return json(403, { error: 'Forbidden' })
   }
 
-  const slug = slugOf(existing)
-  if (slug) {
-    const listResult = await s3Client.send(
-      new ListObjectsV2Command({
-        Bucket: IMAGE_BUCKET_NAME,
-        Prefix: processedPrefix(slug),
-      }),
-    )
-
-    if (listResult.Contents && listResult.Contents.length > 0) {
-      await s3Client.send(
-        new DeleteObjectsCommand({
-          Bucket: IMAGE_BUCKET_NAME,
-          Delete: {
-            Objects: listResult.Contents.map((obj) => ({ Key: obj.Key })),
-          },
-        }),
-      )
-    }
-  }
-
-  await deleteRecipe(id)
+  if ((await store.delete(id)).outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
   return json(200, { message: 'Recipe deleted successfully' })
 }
