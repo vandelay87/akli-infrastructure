@@ -1,5 +1,5 @@
 import type { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectsCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3'
 import {
   DeleteCommand,
   GetCommand,
@@ -10,7 +10,7 @@ import {
 } from '@aws-sdk/lib-dynamodb'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
-import { processedKey, processedPrefix, uploadKey, uploadPrefix, variantKeys } from './recipe-image'
+import { processedKey, uploadKey, variantKeys } from './recipe-image'
 import {
   applyChange,
   commitFailure,
@@ -281,17 +281,6 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
 
     async presignUpload(image, expiresInSeconds) {
       return getSignedUrl(s3, new PutObjectCommand({ Bucket: bucketName, Key: uploadKey(image) }), { expiresIn: expiresInSeconds })
-    },
-
-    async removeImagesOf(slug) {
-      for (const prefix of [processedPrefix(slug), uploadPrefix(slug)]) {
-        let token: string | undefined
-        do {
-          const page = await s3.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix, ContinuationToken: token }))
-          await deleteKeys((page.Contents ?? []).flatMap(({ Key }) => (Key ? [Key] : [])))
-          token = page.NextContinuationToken
-        } while (token)
-      }
     },
   }
 }

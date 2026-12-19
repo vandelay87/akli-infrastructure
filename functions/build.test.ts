@@ -17,6 +17,7 @@ const FUNCTION_NAMES = [
   'paper-plane-rescore',
   'pokedex-handler',
   'recipe-handler',
+  'recipe-image-cleanup',
   'recipe-image-handler',
 ]
 

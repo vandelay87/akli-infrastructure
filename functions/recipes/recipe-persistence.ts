@@ -59,7 +59,6 @@ export interface RecipePersistence {
   deleteRow(id: string, precondition: Precondition): Promise<boolean>
   deleteImages(images: readonly RecipeImage[]): Promise<void>
   presignUpload(image: RecipeImage, expiresInSeconds: number): Promise<string>
-  removeImagesOf(slug: string): Promise<void>
 }
 
 const isLiveRow = (row: RecipeRow | undefined, nowSeconds: number): boolean =>

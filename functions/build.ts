@@ -23,6 +23,7 @@ const FUNCTIONS: Record<string, FunctionSource> = {
   'paper-plane-rescore': { entry: 'paper-plane/paper-plane-rescore.ts' },
   'pokedex-handler': { entry: 'pokedex/pokedex-handler.ts' },
   'recipe-handler': { entry: 'recipes/recipe-handler.ts' },
+  'recipe-image-cleanup': { entry: 'recipes/recipe-image-cleanup.ts' },
   'recipe-image-handler': { entry: 'recipes/recipe-image-handler.ts' },
 }
 

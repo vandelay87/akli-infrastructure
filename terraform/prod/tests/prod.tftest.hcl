@@ -386,7 +386,10 @@ override_resource {
 override_resource {
   target          = aws_dynamodb_table.recipes
   override_during = plan
-  values          = { arn = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes" }
+  values = {
+    arn        = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes"
+    stream_arn = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes/stream/2026-12-19T00:00:00.000"
+  }
 }
 
 override_resource {
@@ -448,6 +451,12 @@ override_resource {
   target          = module.recipes_image_resizer.aws_lambda_function.this
   override_during = plan
   values          = { arn = "arn:aws:lambda:eu-west-2:123456789012:function:recipes-image-resizer" }
+}
+
+override_resource {
+  target          = aws_sqs_queue.recipes_image_cleanup_failures
+  override_during = plan
+  values          = { arn = "arn:aws:sqs:eu-west-2:123456789012:recipes-image-cleanup-failures" }
 }
 
 override_resource {
@@ -1014,6 +1023,86 @@ run "uploads_trigger_the_resizer" {
       prefix   = "uploads/"
     }]
     error_message = "Every new object under uploads/ in the recipe-images bucket, and nothing else, must invoke the resizer."
+  }
+}
+
+run "removed_recipes_reach_the_image_cleanup" {
+  command = plan
+
+  assert {
+    condition     = aws_dynamodb_table.recipes.stream_enabled && aws_dynamodb_table.recipes.stream_view_type == "OLD_IMAGE"
+    error_message = "The recipes table must stream each removed row's old image."
+  }
+
+  assert {
+    condition = {
+      stream   = aws_lambda_event_source_mapping.recipes_image_cleanup.event_source_arn
+      function = aws_lambda_event_source_mapping.recipes_image_cleanup.function_name
+      filters  = [for f in one(aws_lambda_event_source_mapping.recipes_image_cleanup.filter_criteria).filter : jsondecode(f.pattern)]
+      } == {
+      stream   = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes/stream/2026-12-19T00:00:00.000"
+      function = "recipes-image-cleanup"
+      filters  = [{ eventName = ["REMOVE"] }]
+    }
+    error_message = "The recipes stream must send REMOVE events, and only those, to the image cleanup."
+  }
+
+  assert {
+    condition = {
+      retries   = aws_lambda_event_source_mapping.recipes_image_cleanup.maximum_retry_attempts
+      bisect    = aws_lambda_event_source_mapping.recipes_image_cleanup.bisect_batch_on_function_error
+      onfailure = one(one(aws_lambda_event_source_mapping.recipes_image_cleanup.destination_config).on_failure).destination_arn
+      retention = aws_sqs_queue.recipes_image_cleanup_failures.message_retention_seconds
+      } == {
+      retries   = 3
+      bisect    = true
+      onfailure = "arn:aws:sqs:eu-west-2:123456789012:recipes-image-cleanup-failures"
+      retention = 1209600
+    }
+    error_message = "A failing cleanup batch must be retried three times, split to isolate the bad record, then kept 14 days on the failure queue."
+  }
+
+  assert {
+    condition     = module.recipes_image_cleanup.log_retention_days == 30
+    error_message = "The image cleanup must keep logs 30 days."
+  }
+}
+
+run "image_cleanup_reaches_only_the_recipe_images_bucket" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(module.recipes_image_cleanup.policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : startswith(r, "arn:aws:s3:::akli-recipe-images-123456789012-eu-west-2")])
+      if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
+    ])
+    error_message = "The image cleanup's S3 access must reach only the recipe-images bucket."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(module.recipes_image_cleanup.policy).Statement : [for a in flatten([s.Action]) : split(":", a)[0]]
+    ])) == toset(["s3", "dynamodb", "sqs"])
+    error_message = "The image cleanup may touch only S3, the recipes stream and its failure queue."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(module.recipes_image_cleanup.policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : startswith(r, "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes/stream/")])
+      if anytrue([for a in flatten([s.Action]) : startswith(a, "dynamodb:")])
+    ])
+    error_message = "The image cleanup may read only the recipes table's stream, never the table."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(module.recipes_image_cleanup.policy).Statement :
+      flatten([s.Resource]) == ["arn:aws:sqs:eu-west-2:123456789012:recipes-image-cleanup-failures"]
+      if anytrue([for a in flatten([s.Action]) : startswith(a, "sqs:")])
+    ])
+    error_message = "The image cleanup may send only to its own failure queue."
   }
 }
 

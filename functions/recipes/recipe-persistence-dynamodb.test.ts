@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { DeleteObjectsCommand, ListObjectsV2Command, S3Client, type PutObjectCommand } from '@aws-sdk/client-s3'
+import { DeleteObjectsCommand, S3Client, type PutObjectCommand } from '@aws-sdk/client-s3'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { mockClient } from 'aws-sdk-client-mock'
@@ -67,54 +67,6 @@ describe('RECIPES_TABLE_SCHEMA', () => {
       hashKey: terraform.hashKey,
       indexes: terraform.indexes.sort(byName),
     })
-  })
-})
-
-describe('removing the images of a slug', () => {
-  const s3Mock = mockClient(S3Client)
-
-  beforeEach(() => s3Mock.reset())
-  afterAll(() => s3Mock.restore())
-
-  const keys = (prefix: string, count: number, from = 0) =>
-    Array.from({ length: count }, (_, index) => ({ Key: `${prefix}object-${from + index}` }))
-
-  function persistence() {
-    return createDynamoRecipePersistence({
-      client: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' })),
-      s3: new S3Client({ region: 'eu-west-2' }),
-      tableName: 'recipes',
-      bucketName: 'recipe-images',
-    })
-  }
-
-  it('deletes every processed and uploaded object, paging past 1,000', async () => {
-    s3Mock
-      .on(ListObjectsV2Command, { Prefix: 'recipes/lamb-ragu/' })
-      .resolvesOnce({ Contents: keys('recipes/lamb-ragu/', 1000), NextContinuationToken: 'page-2' })
-      .resolvesOnce({ Contents: keys('recipes/lamb-ragu/', 3, 1000) })
-    s3Mock.on(ListObjectsV2Command, { Prefix: 'uploads/recipes/lamb-ragu/' }).resolves({ Contents: keys('uploads/recipes/lamb-ragu/', 2) })
-    s3Mock.on(DeleteObjectsCommand).resolves({})
-
-    await persistence().removeImagesOf('lamb-ragu')
-
-    const deleted = s3Mock.commandCalls(DeleteObjectsCommand).flatMap((call) => {
-      expect(call.args[0].input.Bucket).toBe('recipe-images')
-      return call.args[0].input.Delete?.Objects?.map((object) => object.Key) ?? []
-    })
-    expect(deleted).toHaveLength(1005)
-    expect(new Set(deleted).size).toBe(1005)
-    expect(deleted).toContain('recipes/lamb-ragu/object-1002')
-    expect(deleted).toContain('uploads/recipes/lamb-ragu/object-1')
-    expect(s3Mock.commandCalls(ListObjectsV2Command)[1].args[0].input.ContinuationToken).toBe('page-2')
-  })
-
-  it('sends no delete when the slug has no images', async () => {
-    s3Mock.on(ListObjectsV2Command).resolves({})
-
-    await persistence().removeImagesOf('lamb-ragu')
-
-    expect(s3Mock.commandCalls(DeleteObjectsCommand)).toHaveLength(0)
   })
 })
 
