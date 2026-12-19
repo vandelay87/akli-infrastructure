@@ -5,20 +5,17 @@ const newestFirst = (a: RecipeRow, b: RecipeRow): number => String(b.createdAt ?
 
 export interface InMemoryRecipePersistence extends RecipePersistence {
   readonly rows: ReadonlyMap<string, RecipeRow>
-  readonly slugsWithImagesRemoved: readonly string[]
   readonly deletedImages: readonly RecipeImage[]
 }
 
 export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = []): InMemoryRecipePersistence {
   const rows = new Map<string, RecipeRow>(seed.map((row) => [row.id as string, row]))
-  const slugsWithImagesRemoved: string[] = []
   const deletedImages: RecipeImage[] = []
 
   const where = (match: (row: RecipeRow) => boolean): RecipeRow[] => [...rows.values()].filter(match)
 
   return {
     rows,
-    slugsWithImagesRemoved,
     deletedImages,
 
     async getById(id) {
@@ -62,10 +59,6 @@ export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = [])
 
     async presignUpload(image, expiresInSeconds) {
       return `memory://${uploadKey(image)}?expiresIn=${expiresInSeconds}`
-    },
-
-    async removeImagesOf(slug) {
-      slugsWithImagesRemoved.push(slug)
     },
   }
 }

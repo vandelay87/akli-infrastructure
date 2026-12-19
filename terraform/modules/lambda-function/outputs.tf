@@ -18,3 +18,8 @@ output "log_retention_days" {
   description = "How long the function's log group keeps logs."
   value       = aws_cloudwatch_log_group.this.retention_in_days
 }
+
+output "policy" {
+  description = "The execution role's inline policy (JSON), or null for none."
+  value       = one(aws_iam_role_policy.this[*].policy)
+}

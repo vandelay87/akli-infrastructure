@@ -634,7 +634,7 @@ describe('Recipe lifecycle routes', () => {
     it.each([
       ['the author', contributorToken],
       ['an admin', adminToken],
-    ])("lets %s delete the recipe and its slug's images", async (_, token) => {
+    ])('lets %s delete the recipe', async (_, token) => {
       const { persistence, call } = setup(readyDraft())
 
       const { statusCode, body } = await call('DELETE /recipes/{id}', { token, id: 'recipe-uuid-1' })
@@ -642,7 +642,6 @@ describe('Recipe lifecycle routes', () => {
       expect(statusCode).toBe(200)
       expect(body).toEqual({ message: 'Recipe deleted successfully' })
       expect(await persistence.getById('recipe-uuid-1')).toBeUndefined()
-      expect(persistence.slugsWithImagesRemoved).toEqual(['my-draft-recipe'])
     })
 
     it("returns 403 when a contributor deletes another author's recipe, deleting nothing", async () => {

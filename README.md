@@ -42,7 +42,7 @@ The `aws` provider defaults to `eu-west-2`, and the `aws.us_east_1` alias carrie
 |-----|--------------------------|-------|
 | `pokedex-api` | 20 req/s, burst 40 | Read-only on `pokedex-pokemon`. Cached 5 min at the edge |
 | `auth-api` | 5 req/s, burst 10 | Cognito `akli-auth-user-pool`. JWT authoriser on every route but login, refresh and confirm-new-password. Three alarms, no actions |
-| `recipes-api` | 20 req/s, burst 40 | `recipes` table and the recipe-images bucket; uploads under `uploads/` trigger the `sharp` resizer. Public reads cached 60 s keyed on Origin, `/recipes/admin*` uncached |
+| `recipes-api` | 20 req/s, burst 40 | `recipes` table and the recipe-images bucket; uploads under `uploads/` trigger the `sharp` resizer. Every row that leaves the table, deleted or an expired Draft, reaches the `recipes-image-cleanup` function through the table's stream, which deletes its slug's images (ADR 0004). Public reads cached 60 s keyed on Origin, `/recipes/admin*` uncached |
 | `paper-plane-api` | 20 req/s, burst 40 | Leaderboard scored by re-running `@akli-dev/paper-plane`. Top list cached 30 s. Trusts `CloudFront-Viewer-Address` only on requests carrying the `X-Origin-Verify` secret |
 
 Throttling the default stage also caps direct `execute-api` calls, so nothing reaches a function faster than the stage allows.

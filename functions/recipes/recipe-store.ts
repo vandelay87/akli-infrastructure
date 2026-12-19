@@ -308,7 +308,6 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       const current = found(await persistence.getById(id))
       if (current.outcome === 'not_found') return current
       if (!(await persistence.deleteRow(id, { kind: 'live', nowSeconds: nowSeconds() }))) return NOT_FOUND
-      if (current.recipe.slug) await persistence.removeImagesOf(current.recipe.slug)
       return { outcome: 'ok' }
     },
 

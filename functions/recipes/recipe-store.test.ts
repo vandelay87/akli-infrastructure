@@ -322,25 +322,13 @@ describe('Recipe store lifecycle', () => {
   })
 
   describe('delete', () => {
-    it("removes the row, then the slug's images", async () => {
-      const persistence = createInMemoryRecipePersistence([row()])
-      const rowPresentWhenImagesRemoved: boolean[] = []
-      const store = createRecipeStore({
-        persistence: {
-          ...persistence,
-          async removeImagesOf(slug) {
-            rowPresentWhenImagesRemoved.push((await persistence.getById('recipe-1')) !== undefined)
-            await persistence.removeImagesOf(slug)
-          },
-        },
-        clock: () => NOW,
-      })
+    it('removes the row only, leaving its images to the stream cleanup', async () => {
+      const { store, persistence } = setup(row())
 
       expect(await store.delete('recipe-1')).toEqual({ outcome: 'ok' })
 
       expect(await persistence.getById('recipe-1')).toBeUndefined()
-      expect(persistence.slugsWithImagesRemoved).toEqual(['lamb-ragu'])
-      expect(rowPresentWhenImagesRemoved).toEqual([false])
+      expect(persistence.deletedImages).toEqual([])
     })
 
     it('returns not_found for a missing recipe or an expired Draft, removing nothing', async () => {
@@ -349,7 +337,6 @@ describe('Recipe store lifecycle', () => {
       expect(await store.delete('recipe-1')).toEqual({ outcome: 'not_found' })
       expect(await store.delete('missing')).toEqual({ outcome: 'not_found' })
       expect(await persistence.getById('recipe-1')).toBeDefined()
-      expect(persistence.slugsWithImagesRemoved).toEqual([])
     })
   })
 })

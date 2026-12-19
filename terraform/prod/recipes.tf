@@ -1,7 +1,8 @@
-# Recipes API: the adopted `recipes` table and recipe-images bucket, three
-# functions (CRUD, image upload URL, image resizer) and a throttled HTTP API
-# with a JWT authoriser against the adopted user pool. api.akli.dev routes
-# /recipes/* and /me/* here; images.akli.dev serves the bucket's `recipes/*`.
+# Recipes API: the adopted `recipes` table and recipe-images bucket, four
+# functions (CRUD, image upload URL, image resizer, image cleanup) and a
+# throttled HTTP API with a JWT authoriser against the adopted user pool.
+# api.akli.dev routes /recipes/* and /me/* here; images.akli.dev serves the
+# bucket's `recipes/*`.
 
 locals {
   recipes_tags = { Project = "recipes" }
@@ -90,6 +91,10 @@ resource "aws_dynamodb_table" "recipes" {
   point_in_time_recovery {
     enabled = true
   }
+
+  # Removed rows go to the image cleanup (ADR 0004).
+  stream_enabled   = true
+  stream_view_type = "OLD_IMAGE"
 
   tags = local.recipes_tags
 
@@ -230,12 +235,7 @@ module "recipes_handler" {
         Resource = [aws_dynamodb_table.recipes.arn, "${aws_dynamodb_table.recipes.arn}/index/*"]
       },
       {
-        # Deleting a recipe deletes its images.
-        Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.recipe_images.arn
-      },
-      {
+        # An edit that drops an image deletes its variants.
         Effect   = "Allow"
         Action   = "s3:DeleteObject"
         Resource = "${aws_s3_bucket.recipe_images.arn}/*"
@@ -335,6 +335,82 @@ resource "aws_s3_bucket_notification" "recipe_images" {
 
   # S3 checks it may invoke the function before saving the notification.
   depends_on = [aws_lambda_permission.recipes_image_resizer_s3]
+}
+
+# Every removed row, deleted or expired, has its slug's images deleted here
+# (ADR 0004). Deleting a recipe only removes the row.
+module "recipes_image_cleanup" {
+  source = "../modules/lambda-function"
+
+  name        = "recipes-image-cleanup"
+  description = "Deletes the images of recipes removed from the recipes table"
+  filename    = "${path.module}/../../functions/dist/recipe-image-cleanup.zip"
+  timeout     = 60
+
+  environment = { IMAGE_BUCKET_NAME = aws_s3_bucket.recipe_images.id }
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+        Resource = "${aws_dynamodb_table.recipes.arn}/stream/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = aws_s3_bucket.recipe_images.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "s3:DeleteObject"
+        Resource = ["${aws_s3_bucket.recipe_images.arn}/recipes/*", "${aws_s3_bucket.recipe_images.arn}/uploads/recipes/*"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = "sqs:SendMessage"
+        Resource = aws_sqs_queue.recipes_image_cleanup_failures.arn
+      },
+    ]
+  })
+
+  tags = local.recipes_tags
+}
+
+# Removals whose cleanup still fails after the retries.
+resource "aws_sqs_queue" "recipes_image_cleanup_failures" {
+  name                      = "recipes-image-cleanup-failures"
+  message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
+
+  tags = local.recipes_tags
+}
+
+resource "aws_lambda_event_source_mapping" "recipes_image_cleanup" {
+  event_source_arn  = aws_dynamodb_table.recipes.stream_arn
+  function_name     = module.recipes_image_cleanup.function_name
+  starting_position = "LATEST"
+
+  filter_criteria {
+    filter {
+      pattern = jsonencode({ eventName = ["REMOVE"] })
+    }
+  }
+
+  maximum_retry_attempts         = 3
+  bisect_batch_on_function_error = true
+
+  destination_config {
+    on_failure {
+      destination_arn = aws_sqs_queue.recipes_image_cleanup_failures.arn
+    }
+  }
+
+  tags = local.recipes_tags
+
+  # AWS checks the role can read the stream and send to the queue on create.
+  depends_on = [module.recipes_image_cleanup]
 }
 
 # --- API ---
