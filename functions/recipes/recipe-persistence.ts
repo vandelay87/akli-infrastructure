@@ -39,7 +39,7 @@ export interface RecipeChange {
   readonly forgetImages?: readonly RecipeImage[]
 }
 
-export type CommitFailure = 'slug_locked' | 'failed'
+export type CommitFailure = 'slug_locked' | 'precondition_failed'
 
 export type CommitResult =
   | { readonly committed: true; readonly recipe: Recipe; readonly previous?: Recipe }
@@ -60,7 +60,7 @@ export interface RecipePersistence {
 const isLiveRow = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
   row !== undefined && (typeof row.ttl !== 'number' || row.ttl > nowSeconds)
 
-const holdsProcessedImages = (row: RecipeRow | undefined): boolean =>
+const hasImageStatusEntry = (row: RecipeRow | undefined): boolean =>
   Object.keys((row?.imageStatus as Record<string, unknown> | undefined) ?? {}).length > 0
 
 export function holds(precondition: Precondition, row: RecipeRow | undefined): boolean {
@@ -72,7 +72,7 @@ export function holds(precondition: Precondition, row: RecipeRow | undefined): b
     case 'expired_draft':
       return row?.status === 'draft' && typeof row.ttl === 'number' && row.ttl <= precondition.nowSeconds
     case 'slug_unlocked':
-      return isLiveRow(row, precondition.nowSeconds) && row?.slug === precondition.slug && !holdsProcessedImages(row)
+      return isLiveRow(row, precondition.nowSeconds) && row?.slug === precondition.slug && !hasImageStatusEntry(row)
   }
 }
 
@@ -88,7 +88,7 @@ export function applyChange(id: string, row: RecipeRow | undefined, { set, remov
 }
 
 export function commitFailure(precondition: Precondition, row: RecipeRow | undefined): CommitFailure {
-  return precondition.kind === 'slug_unlocked' && holdsProcessedImages(row) ? 'slug_locked' : 'failed'
+  return precondition.kind === 'slug_unlocked' && hasImageStatusEntry(row) ? 'slug_locked' : 'precondition_failed'
 }
 
 export function tagsOf(tags: unknown): string[] {

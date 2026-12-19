@@ -26,7 +26,7 @@ export type PublishOutcome = ReadOutcome | { readonly outcome: 'invalid'; readon
 
 export type DeleteOutcome = { readonly outcome: 'ok' } | { readonly outcome: 'not_found' }
 
-export type InvalidFieldCode = 'invalid_field' | 'invalid_slug' | 'invalid_stepId' | 'duplicate_stepId'
+type InvalidFieldCode = 'invalid_field' | 'invalid_slug' | 'invalid_stepId' | 'duplicate_stepId'
 
 export type PatchOutcome =
   | ReadOutcome
@@ -111,7 +111,7 @@ function editsFrom(body: Readonly<Record<string, unknown>>): { edits: Record<str
   return { edits }
 }
 
-const holdsProcessedImage = (recipe: Recipe): boolean =>
+const referencesProcessedImage = (recipe: Recipe): boolean =>
   recipe.coverImage?.processedAt !== undefined || (recipe.steps ?? []).some((step) => step.image?.processedAt !== undefined)
 
 function droppedImages(before: Recipe, edits: Readonly<Record<string, unknown>>): RecipeImage[] {
@@ -240,7 +240,7 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       const slugChange = typeof slug === 'string' && slug !== recipe.slug ? slug : undefined
       if (slugChange !== undefined) {
         if (!isValidSlug(slugChange)) return { outcome: 'invalid_field', code: 'invalid_slug', field: 'slug' }
-        if (holdsProcessedImage(recipe)) return { outcome: 'slug_locked' }
+        if (referencesProcessedImage(recipe)) return { outcome: 'slug_locked' }
         if (!(await claimSlug(slugChange))) return { outcome: 'slug_taken' }
       }
 

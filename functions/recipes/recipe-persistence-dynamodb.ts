@@ -105,6 +105,23 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     }
   }
 
+  async function ensureImageStatusMap(id: string): Promise<void> {
+    try {
+      await client.send(
+        new UpdateCommand({
+          TableName: tableName,
+          Key: { id },
+          UpdateExpression: 'SET #imageStatus = if_not_exists(#imageStatus, :empty)',
+          ConditionExpression: 'attribute_exists(#id)',
+          ExpressionAttributeNames: { '#imageStatus': 'imageStatus', '#id': 'id' },
+          ExpressionAttributeValues: { ':empty': {} },
+        }),
+      )
+    } catch (error) {
+      if (!isConditionFailure(error)) throw error
+    }
+  }
+
   async function getById(id: string): Promise<Recipe | undefined> {
     const result = await client.send(new GetCommand({ TableName: tableName, Key: { id }, ConsistentRead: true }))
     return result.Item ? recipeFromRow(result.Item) : undefined
@@ -144,11 +161,12 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
 
     async commit(id, change, precondition) {
       const { set, remove = [], forgetImages = [] } = change
+      if (forgetImages.length > 0) await ensureImageStatusMap(id)
       const condition = conditionFor(precondition)
       const setNames = Object.keys(set).filter((attribute) => attribute !== 'id')
       const removals = [
         ...remove.map((_, index) => `#r${index}`),
-        ...forgetImages.map((_, index) => `#cImageStatus.#f${index}`),
+        ...forgetImages.map((_, index) => `#fImageStatus.#f${index}`),
       ]
       const clauses = [
         setNames.length > 0 ? `SET ${setNames.map((_, index) => `#s${index} = :s${index}`).join(', ')}` : '',
@@ -165,7 +183,7 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
               ...condition.ExpressionAttributeNames,
               ...Object.fromEntries(setNames.map((attribute, index) => [`#s${index}`, attribute])),
               ...Object.fromEntries(remove.map((attribute, index) => [`#r${index}`, attribute])),
-              ...(forgetImages.length > 0 ? { '#cImageStatus': 'imageStatus' } : {}),
+              ...(forgetImages.length > 0 ? { '#fImageStatus': 'imageStatus' } : {}),
               ...Object.fromEntries(forgetImages.map((image, index) => [`#f${index}`, processedKey(image)])),
             },
             ExpressionAttributeValues: {

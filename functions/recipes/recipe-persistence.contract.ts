@@ -94,7 +94,7 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
       it('refuses to create over an existing row', async () => {
         const persistence = await setup([row('1')])
 
-        expect(await persistence.commit('1', { set: { title: 'Overwritten' } }, { kind: 'absent' })).toEqual({ committed: false, reason: 'failed' })
+        expect(await persistence.commit('1', { set: { title: 'Overwritten' } }, { kind: 'absent' })).toEqual({ committed: false, reason: 'precondition_failed' })
         expect(await persistence.getById('1')).toEqual(expect.objectContaining({ title: 'Recipe 1' }))
       })
 
@@ -116,7 +116,7 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
       ])('refuses a live-only commit to %s', async (_, rows) => {
         const persistence = await setup(rows)
 
-        expect(await persistence.commit('1', { set: { title: 'Changed' } }, live)).toEqual({ committed: false, reason: 'failed' })
+        expect(await persistence.commit('1', { set: { title: 'Changed' } }, live)).toEqual({ committed: false, reason: 'precondition_failed' })
         expect((await persistence.getById('1'))?.title).not.toBe('Changed')
       })
 
@@ -146,8 +146,11 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
           )
         })
 
-        it('forgets an image with no imageStatus entry', async () => {
-          const persistence = await setup([row('1', { imageStatus: {} })])
+        it.each<[string, RecipeRow]>([
+          ['no imageStatus entry for it', row('1', { imageStatus: {} })],
+          ['no imageStatus at all, as on rows created before it existed', row('1')],
+        ])('forgets an image with %s', async (_, seeded) => {
+          const persistence = await setup([seeded])
 
           const result = await persistence.commit('1', { set: { title: 'Changed' }, forgetImages: [cover] }, live)
 
@@ -174,9 +177,9 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
         it.each<[string, RecipeRow[], string]>([
           ['a processed image', [row('1', { imageStatus: processed })], 'slug_locked'],
           ['a processed image and a different slug', [row('1', { slug: 'moved', imageStatus: processed })], 'slug_locked'],
-          ['a different slug', [row('1', { slug: 'moved' })], 'failed'],
-          ['an expired Draft', [row('1', { status: 'draft', ttl: PAST_TTL })], 'failed'],
-          ['a missing row', [], 'failed'],
+          ['a different slug', [row('1', { slug: 'moved' })], 'precondition_failed'],
+          ['an expired Draft', [row('1', { status: 'draft', ttl: PAST_TTL })], 'precondition_failed'],
+          ['a missing row', [], 'precondition_failed'],
         ])('refuses a row with %s, giving the reason', async (_, rows, reason) => {
           const persistence = await setup(rows)
 

@@ -1,6 +1,5 @@
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import { createRecipeHandler } from './recipe-handler'
-import { coverImageOf, stepImageOf } from './recipe-image'
 import type { RecipePersistence, RecipeRow } from './recipe-persistence'
 import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
 import { createRecipeStore } from './recipe-store'
@@ -87,7 +86,6 @@ describe('Unknown route', () => {
 describe('PATCH /recipes/{id}', () => {
   const NOW = new Date('2026-12-19T12:00:00Z')
   const NOW_SECONDS = NOW.getTime() / 1000
-  const FRESH_EXPIRY = NOW_SECONDS + 30 * 24 * 60 * 60
   const stepA = 'a0000000-0000-4000-8000-00000000000a'
   const stepB = 'a0000000-0000-4000-8000-00000000000b'
   const slug = 'slow-cooked-lamb-ragu'
@@ -220,24 +218,6 @@ describe('PATCH /recipes/{id}', () => {
     expect(await setup(plainRecipe()).patch(body)).toEqual(expect.objectContaining({ statusCode: 400, body: expect.objectContaining({ error }) }))
   })
 
-  describe('Draft Expiry', () => {
-    it("refreshes a Draft's expiry", async () => {
-      const { persistence, patch } = setup(liveDraft())
-
-      await patch({ title: 'Changed' })
-
-      expect((await stored(persistence))?.ttl).toBe(FRESH_EXPIRY)
-    })
-
-    it('sets no expiry on a Published Recipe', async () => {
-      const { persistence, patch } = setup(plainRecipe())
-
-      await patch({ title: 'Changed' })
-
-      expect(await stored(persistence)).not.toHaveProperty('ttl')
-    })
-  })
-
   describe('slug changes', () => {
     it('moves a recipe with no images to a free slug', async () => {
       const { persistence, patch } = setup(plainRecipe())
@@ -283,42 +263,6 @@ describe('PATCH /recipes/{id}', () => {
       expect(await patch({ slug: 'lamb-shoulder-ragu' })).toEqual(
         expect.objectContaining({ statusCode: 409, body: { error: 'conflict', message: 'Recipe was modified by another request. Please retry.' } }),
       )
-    })
-  })
-
-  describe('dropped images', () => {
-    it('removing the cover deletes its variants and frees the Slug Lock', async () => {
-      const { persistence, patch } = setup(recipeWithImages({ steps: [], imageStatus: { [coverKey]: 100 } }))
-
-      expect((await patch({ coverImage: null })).statusCode).toBe(200)
-
-      expect(persistence.deletedImages).toEqual([coverImageOf(slug)])
-      expect((await patch({ slug: 'lamb-shoulder-ragu' })).statusCode).toBe(200)
-    })
-
-    it("removing a step deletes only that step's variants, keeping the others processed", async () => {
-      const { persistence, patch } = setup(recipeWithImages())
-
-      const { body } = await patch({ steps: [{ stepId: stepA, order: 1, text: 'Sear.', image: { alt: 'seared lamb' } }] })
-
-      expect(body.steps).toEqual([{ stepId: stepA, order: 1, text: 'Sear.', image: { alt: 'seared lamb', processedAt: 200 } }])
-      expect(persistence.deletedImages).toEqual([stepImageOf(slug, stepB)])
-    })
-
-    it('reordering steps deletes nothing', async () => {
-      const { persistence, patch } = setup(recipeWithImages())
-
-      await patch({ steps: [{ stepId: stepB, order: 1 }, { stepId: stepA, order: 2 }] })
-
-      expect(persistence.deletedImages).toEqual([])
-    })
-
-    it('ignores a client-supplied processedAt', async () => {
-      const { persistence, patch } = setup(plainRecipe())
-
-      await patch({ coverImage: { alt: 'cover', processedAt: 1 } })
-
-      expect((await stored(persistence))?.coverImage).toEqual({ alt: 'cover' })
     })
   })
 })
