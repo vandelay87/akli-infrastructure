@@ -13,8 +13,8 @@ export const coverImageOf = (slug: string): RecipeImage => ({ slug, slot: { kind
 
 export const stepImageOf = (slug: string, stepId: string): RecipeImage => ({ slug, slot: { kind: 'step', stepId } })
 
-const UPLOAD_PREFIX = 'uploads/recipes/'
-const PROCESSED_PREFIX = 'recipes/'
+export const UPLOAD_PREFIX = 'uploads/recipes/'
+export const PROCESSED_PREFIX = 'recipes/'
 const STEP_SLOT_PREFIX = 'step-'
 
 const slotName = (slot: Slot): string => (slot.kind === 'cover' ? 'cover' : `${STEP_SLOT_PREFIX}${slot.stepId}`)
