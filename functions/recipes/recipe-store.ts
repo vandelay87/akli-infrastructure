@@ -50,7 +50,7 @@ export interface RecipeStoreDeps {
 
 const NOT_FOUND: ReadOutcome = { outcome: 'not_found' }
 
-const DRAFT_EXPIRY_SECONDS = 30 * 24 * 60 * 60
+export const DRAFT_EXPIRY_SECONDS = 30 * 24 * 60 * 60
 
 const isBlank = (value: unknown): boolean => typeof value !== 'string' || value.trim().length === 0
 
@@ -64,7 +64,7 @@ function publishErrors(recipe: Recipe): PublishErrors {
 
   if (!Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0) errors.ingredients = 'At least one ingredient is required'
 
-  const steps = recipe.steps ?? []
+  const steps = Array.isArray(recipe.steps) ? recipe.steps : []
   if (steps.length === 0) {
     errors.steps = 'At least one step is required'
     return errors

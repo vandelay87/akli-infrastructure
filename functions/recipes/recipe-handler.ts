@@ -11,17 +11,16 @@ import {
   stepImageOf,
   type RecipeImage,
 } from './recipe-image'
-import { recipeFromRow, type Recipe } from './recipe-persistence'
+import { recipeFromRow, type Recipe, type RecipeStatus } from './recipe-persistence'
 import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
-import { createRecipeStore, type RecipeStore } from './recipe-store'
+import { createRecipeStore, DRAFT_EXPIRY_SECONDS, type RecipeStore } from './recipe-store'
 import { docClient, getRecipeById, queryRecipeIdsBySlug, updateRecipe } from './recipe-table'
 
 const s3Client = new S3Client({})
 
 const IMAGE_BUCKET_NAME = process.env.IMAGE_BUCKET_NAME ?? ''
-const DRAFT_TTL_SECONDS = 30 * 24 * 60 * 60
 
-const DRAFT = 'draft'
+const DRAFT: RecipeStatus = 'draft'
 
 interface JwtPayload {
   readonly sub: string
@@ -317,7 +316,7 @@ async function handleUpdateRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
   expressionValues[':updatedAt'] = now
 
   const isDraft = existing.status === DRAFT
-  const refreshedTtl = Math.floor(Date.now() / 1000) + DRAFT_TTL_SECONDS
+  const refreshedTtl = Math.floor(Date.now() / 1000) + DRAFT_EXPIRY_SECONDS
   if (isDraft) {
     setParts.push('#ttl = :ttl')
     expressionNames['#ttl'] = 'ttl'
