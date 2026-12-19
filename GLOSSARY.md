@@ -10,6 +10,20 @@ The identity an app repo's CI assumes to publish its build. It trusts only that 
 
 _Avoid_: deploy user, deploy key
 
+## Draft
+
+A recipe the public can't see. Every new recipe starts as a Draft, and unpublishing a Published Recipe makes it a Draft again. Every Draft is subject to Draft Expiry.
+
+_Avoid_: unpublished recipe
+
+## Published Recipe
+
+A recipe anyone can read at its slug. It never expires. To be published, a recipe must be complete, and every one of its Recipe Images must be processed.
+
+## Draft Expiry
+
+A Draft expires 30 days after it was last created, edited or unpublished. From that moment it is gone: no one can read, list, edit or publish it. Its Recipe Images are removed with it.
+
 ## Recipe Image
 
 One image a recipe owns, identified by the recipe's slug and its Slot. Each Recipe Image is served as three Variants.
@@ -26,4 +40,4 @@ One served size of a Recipe Image: thumb, medium or full.
 
 ## Slug Lock
 
-A recipe's slug is fixed once any of its Recipe Images has been processed, because the slug names where those images are served from.
+A recipe's slug is fixed while any of its Recipe Images is processed or still being uploaded, because the slug names where those images are stored and served from. An upload that was started but never finished stops holding the lock once the time allowed for it runs out.
