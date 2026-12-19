@@ -217,6 +217,18 @@ describe('Recipe Image handler', () => {
       expect(body).toHaveProperty('error')
     })
 
+    it('returns 404 for a recipe with no slug instead of signing an upload for it', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { id: 'no-slug-id', authorId: 'user-1', steps: [] } })
+      const event = makeEvent({
+        headers: { authorization: `Bearer ${contributorToken}` },
+        body: JSON.stringify({ recipeId: 'no-slug-id', imageType: 'cover' }),
+      })
+
+      const result = await handler(event)
+
+      expect(result.statusCode).toBe(404)
+    })
+
     it('returns 404 for a step upload when GetItem returns no Item', async () => {
       ddbMock.on(GetCommand).resolves({})
       const event = makeEvent({

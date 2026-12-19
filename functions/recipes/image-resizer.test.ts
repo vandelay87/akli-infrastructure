@@ -17,9 +17,7 @@ jest.mock('sharp', () => jest.fn(() => mockSharp))
 process.env.IMAGE_BUCKET_NAME = 'test-image-bucket'
 process.env.TABLE_NAME = 'test-recipes-table'
 
-import * as imageResizer from './image-resizer'
-
-const { handler } = imageResizer
+import { handler } from './image-resizer'
 
 const RESOLVED_ID = 'recipe-id-resolved-by-gsi'
 
@@ -57,37 +55,6 @@ function makeS3Event(key: string, bucket = 'test-image-bucket'): S3Event {
     ],
   }
 }
-
-describe('parseRecipeSlug', () => {
-  type ParseRecipeSlug = (key: string) => string | undefined
-
-  function getParseRecipeSlug(): ParseRecipeSlug {
-    const exported = (imageResizer as unknown as Record<string, unknown>).parseRecipeSlug
-    if (typeof exported !== 'function') {
-      throw new Error('parseRecipeSlug is not exported from image-resizer.ts')
-    }
-    return exported as ParseRecipeSlug
-  }
-
-  it('returns the slug segment for a well-formed cover upload key', () => {
-    const parseRecipeSlug = getParseRecipeSlug()
-    expect(parseRecipeSlug('uploads/recipes/beans-on-toast/cover')).toBe('beans-on-toast')
-  })
-
-  it('returns undefined for a key that does not start with the upload prefix', () => {
-    const parseRecipeSlug = getParseRecipeSlug()
-    expect(parseRecipeSlug('uploads/something-else/beans-on-toast/cover')).toBeUndefined()
-  })
-
-  it('is the only key-parser exported from image-resizer.ts (no parseRecipeId)', () => {
-    expect(
-      (imageResizer as unknown as Record<string, unknown>).parseRecipeId,
-    ).toBeUndefined()
-    expect(
-      typeof (imageResizer as unknown as Record<string, unknown>).parseRecipeSlug,
-    ).toBe('function')
-  })
-})
 
 describe('image-resizer handler', () => {
   beforeEach(() => {
@@ -287,22 +254,31 @@ describe('image-resizer handler', () => {
     infoSpy.mockRestore()
   })
 
-  it('logs unrecognised_key_shape and still deletes the source for a key with extra path segments', async () => {
+  it.each([
+    ['an extra path segment', 'uploads/recipes/abc/cover/extra'],
+    ['an unknown slot', 'uploads/recipes/abc/junk'],
+    ['a step with an invalid ID', 'uploads/recipes/abc/step-2'],
+    ['a prefix other than uploads/recipes/', 'uploads/not-recipes/x'],
+  ])('skips a key with %s: no variants, no recipe lookup, logged, source deleted', async (_, key) => {
     const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {})
 
-    // Passes toProcessedKey's prefix guard but parseRecipeSlug rejects the 3-segment tail.
-    await expect(handler(makeS3Event('uploads/recipes/abc/cover/extra'))).resolves.toBeUndefined()
+    await expect(handler(makeS3Event(key))).resolves.toBeUndefined()
 
-    // No recipe resolution attempted.
+    expect(jest.requireMock('sharp')).not.toHaveBeenCalled()
+    expect(s3Mock.commandCalls(GetObjectCommand)).toHaveLength(0)
+    expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(0)
     expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(0)
     expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
 
-    // A deliberate, logged skip still deletes the source.
-    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(1)
+    const deleteCalls = s3Mock.commandCalls(DeleteObjectCommand)
+    expect(deleteCalls).toHaveLength(1)
+    expect(deleteCalls[0].args[0].input).toEqual({ Bucket: 'test-image-bucket', Key: key })
 
-    expect(infoSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ event: 'resizer.writeback.skipped', reason: 'unrecognised_key_shape' }),
-    )
+    expect(infoSpy).toHaveBeenCalledWith({
+      event: 'resizer.writeback.skipped',
+      reason: 'unrecognised_key_shape',
+      key,
+    })
 
     infoSpy.mockRestore()
   })
@@ -325,17 +301,6 @@ describe('image-resizer handler', () => {
 
     // The lookup failed before the writeback; the source must survive the retry.
     expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0)
-  })
-
-  it('throws and writes nothing for a malformed key that does not match uploads/recipes/<slug>/...', async () => {
-    // With UPLOAD_PREFIX = 'uploads/recipes/', this key fails the prefix guard
-    // inside toProcessedKey and the handler now refuses to process it.
-    await expect(handler(makeS3Event('uploads/not-recipes/x'))).rejects.toThrow(/uploads\/recipes\//)
-
-    expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(0)
-    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-    expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(0)
     expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0)
   })
 

@@ -3,10 +3,18 @@ import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
 import { S3Client, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
-import { VARIANT_SUFFIXES, PROCESSED_PREFIX } from './image-variants'
+import {
+  isValidSlug,
+  isValidStepId,
+  processedKey,
+  processedPrefix,
+  variantKeys,
+  coverImageOf,
+  stepImageOf,
+  type RecipeImage,
+} from './recipe-image'
 import {
   getRecipeById,
-  isValidStepId,
   queryRecipeIdsBySlug,
   queryRecipesByStatus,
   queryRecipesByAuthor,
@@ -68,21 +76,10 @@ function tagsToArray(tags: unknown): string[] {
   return []
 }
 
-export const RESERVED_SLUGS: readonly string[] = ['new', 'admin', 'drafts', 'images']
-
 const SLUG_LOCKED_RESPONSE = {
   error: 'slug_locked',
   message: 'Cannot change slug after images have been uploaded. Delete uploaded images first.',
 } as const
-
-const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
-
-export function isValidSlug(slug: string): boolean {
-  if (slug.length < 1 || slug.length > 100) return false
-  if (!SLUG_REGEX.test(slug)) return false
-  if (RESERVED_SLUGS.includes(slug)) return false
-  return true
-}
 
 export async function slugExists(slug: string, excludeId?: string): Promise<boolean> {
   const ids = await queryRecipeIdsBySlug(slug)
@@ -104,14 +101,14 @@ function composeImageProcessedAt<T extends Record<string, unknown>>(item: T): Om
   const slug = slugOf(item)
   const coverImage = item.coverImage as Record<string, unknown> | undefined
 
-  const coverDerivedKey = slug ? `${PROCESSED_PREFIX}${slug}/cover` : undefined
+  const coverDerivedKey = slug ? processedKey(coverImageOf(slug)) : undefined
   const coverProcessedAt = coverDerivedKey ? imageStatus[coverDerivedKey] : undefined
 
   const steps = Array.isArray(item.steps)
     ? item.steps.map((step) => {
         const s = step as { stepId?: unknown; image?: Record<string, unknown> }
         if (!slug || typeof s.stepId !== 'string' || !s.image) return step
-        const stepDerivedKey = `${PROCESSED_PREFIX}${slug}/step-${s.stepId}`
+        const stepDerivedKey = processedKey(stepImageOf(slug, s.stepId))
         const processedAt = imageStatus[stepDerivedKey]
         return processedAt !== undefined
           ? { ...(step as object), image: { ...s.image, processedAt } }
@@ -326,20 +323,16 @@ async function handleCreateDraft(event: APIGatewayProxyEventV2): Promise<APIGate
   return json(201, { id, slug })
 }
 
-function variantKeysFor(key: string): readonly string[] {
-  return VARIANT_SUFFIXES.map((suffix) => `${key}-${suffix}.webp`)
-}
-
-function droppedImageBaseKeys(oldItem: Record<string, unknown>, updates: Record<string, unknown>): string[] {
+function droppedImages(oldItem: Record<string, unknown>, updates: Record<string, unknown>): RecipeImage[] {
   const slug = slugOf(oldItem)
   if (!slug) return []
-  const droppedKeys: string[] = []
+  const dropped: RecipeImage[] = []
 
   if ('coverImage' in updates) {
     const newCover = updates.coverImage
     const coverRemoved = newCover === null || newCover === undefined
     if (coverRemoved) {
-      droppedKeys.push(`${PROCESSED_PREFIX}${slug}/cover`)
+      dropped.push(coverImageOf(slug))
     }
   }
 
@@ -353,11 +346,11 @@ function droppedImageBaseKeys(oldItem: Record<string, unknown>, updates: Record<
     for (const oldStep of oldSteps) {
       const oldStepId = typeof oldStep.stepId === 'string' ? oldStep.stepId : undefined
       if (!oldStepId || newStepIds.has(oldStepId)) continue
-      droppedKeys.push(`${PROCESSED_PREFIX}${slug}/step-${oldStepId}`)
+      dropped.push(stepImageOf(slug, oldStepId))
     }
   }
 
-  return droppedKeys
+  return dropped
 }
 
 function stripProcessedAtFromBody(updates: Record<string, unknown>): void {
@@ -456,12 +449,11 @@ async function handleUpdateRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
     expressionValues[':ttl'] = refreshedTtl
   }
 
-  const droppedKeys = droppedImageBaseKeys(existing, updates)
   const removeParts: string[] = []
-  droppedKeys.forEach((droppedKey, index) => {
+  droppedImages(existing, updates).forEach((image, index) => {
     const placeholder = `#droppedImageKey${index}`
     removeParts.push(`imageStatus.${placeholder}`)
-    expressionNames[placeholder] = droppedKey
+    expressionNames[placeholder] = processedKey(image)
   })
 
   const updateExpression = removeParts.length > 0
@@ -505,7 +497,7 @@ async function handleUpdateRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
 
   const atomicOld = updateResult.Attributes as Record<string, unknown>
 
-  const keysToDelete = droppedImageBaseKeys(atomicOld, updates).flatMap(variantKeysFor)
+  const keysToDelete = droppedImages(atomicOld, updates).flatMap((image) => Object.values(variantKeys(image)))
   if (keysToDelete.length > 0) {
     const deleteResult = await s3Client.send(
       new DeleteObjectsCommand({
@@ -558,7 +550,7 @@ function validatePublishInput(item: Record<string, unknown>): PublishErrors {
   const coverAlt = coverImage?.alt
   if (typeof coverAlt !== 'string' || coverAlt.trim().length === 0) {
     coverErrors.alt = 'coverImage.alt is required'
-  } else if (slug && imageStatus[`${PROCESSED_PREFIX}${slug}/cover`] === undefined) {
+  } else if (slug && imageStatus[processedKey(coverImageOf(slug))] === undefined) {
     coverErrors.processedAt = 'Cover image still processing'
   }
 
@@ -588,7 +580,7 @@ function validatePublishInput(item: Record<string, unknown>): PublishErrors {
       for (const step of steps) {
         const typedStep = step as { order?: unknown; stepId?: unknown; image?: unknown }
         if (!typedStep.image || typeof typedStep.stepId !== 'string') continue
-        const stepKey = `${PROCESSED_PREFIX}${slug}/step-${typedStep.stepId}`
+        const stepKey = processedKey(stepImageOf(slug, typedStep.stepId))
         if (imageStatus[stepKey] !== undefined) continue
         const order = typeof typedStep.order === 'number' ? typedStep.order : 0
         stepImageErrors.push({ order, processedAt: 'Step image still processing' })
@@ -679,7 +671,7 @@ async function handleDeleteRecipe(event: APIGatewayProxyEventV2): Promise<APIGat
     const listResult = await s3Client.send(
       new ListObjectsV2Command({
         Bucket: IMAGE_BUCKET_NAME,
-        Prefix: `${PROCESSED_PREFIX}${slug}/`,
+        Prefix: processedPrefix(slug),
       }),
     )
 

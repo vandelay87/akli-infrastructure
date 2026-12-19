@@ -19,12 +19,6 @@ export const SLUG_INDEX_NAME = 'slug-index'
 const STATUS_INDEX_NAME = 'status-createdAt-index'
 const AUTHOR_INDEX_NAME = 'authorId-createdAt-index'
 
-const STEP_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
-export function isValidStepId(stepId: string): boolean {
-  return STEP_ID_REGEX.test(stepId)
-}
-
 export interface RecipeStep {
   readonly stepId?: string
 }

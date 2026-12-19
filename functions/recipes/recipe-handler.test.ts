@@ -13,7 +13,7 @@ process.env.TABLE_NAME = 'test-recipes-table'
 process.env.IMAGE_BUCKET_NAME = 'test-recipe-images-bucket'
 
 // Import handler after mock setup
-import { handler, isValidSlug, RESERVED_SLUGS } from './recipe-handler'
+import { handler } from './recipe-handler'
 
 // Build a fake JWT with the given payload (header.payload.signature)
 function fakeJwt(payload: Record<string, unknown>): string {
@@ -334,52 +334,6 @@ describe('Recipe Lambda handler', () => {
       expect(result.statusCode).toBe(401)
       const body = JSON.parse(result.body as string)
       expect(body).toHaveProperty('error')
-    })
-  })
-
-  // ─── isValidSlug helper (issue #147 AC1, AC2) ───────────────────────
-  describe('isValidSlug', () => {
-    it('accepts simple lowercase ASCII slugs', () => {
-      expect(isValidSlug('beans-on-toast')).toBe(true)
-      expect(isValidSlug('a')).toBe(true)
-      expect(isValidSlug('recipe-1')).toBe(true)
-      expect(isValidSlug('123')).toBe(true)
-    })
-
-    it('rejects uppercase letters', () => {
-      expect(isValidSlug('BEANS')).toBe(false)
-      expect(isValidSlug('Beans-On-Toast')).toBe(false)
-    })
-
-    it('rejects whitespace', () => {
-      expect(isValidSlug('  beans  ')).toBe(false)
-      expect(isValidSlug('beans on toast')).toBe(false)
-    })
-
-    it('rejects leading or trailing hyphens', () => {
-      expect(isValidSlug('-beans')).toBe(false)
-      expect(isValidSlug('beans-')).toBe(false)
-      expect(isValidSlug('-beans-')).toBe(false)
-    })
-
-    it('rejects non-ASCII characters and punctuation', () => {
-      expect(isValidSlug('beans!')).toBe(false)
-      expect(isValidSlug('beans/toast')).toBe(false)
-      expect(isValidSlug('café')).toBe(false)
-      expect(isValidSlug('beans_on_toast')).toBe(false)
-    })
-
-    it('rejects empty string and slugs longer than 100 characters', () => {
-      expect(isValidSlug('')).toBe(false)
-      expect(isValidSlug('a'.repeat(100))).toBe(true)
-      expect(isValidSlug('a'.repeat(101))).toBe(false)
-    })
-
-    it('rejects reserved slugs', () => {
-      expect(RESERVED_SLUGS).toEqual(expect.arrayContaining(['new', 'admin', 'drafts', 'images']))
-      for (const reserved of ['new', 'admin', 'drafts', 'images']) {
-        expect(isValidSlug(reserved)).toBe(false)
-      }
     })
   })
 
