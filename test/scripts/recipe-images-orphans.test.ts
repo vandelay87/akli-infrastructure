@@ -5,7 +5,8 @@ import { createInMemoryRecipePersistence } from '../../functions/recipes/recipe-
 import { removeOrphanedImages } from '../../scripts/recipe-images-orphans'
 
 const BUCKET = 'recipe-images-test'
-const NOW_SECONDS = 1_800_000_000
+const STARTED_AT = new Date('2026-12-19T12:00:00.000Z')
+const BEFORE_START = new Date('2026-06-01T00:00:00.000Z')
 const PAGE_SIZE = 2
 
 const s3Mock = mockClient(S3Client)
@@ -14,10 +15,12 @@ const s3Mock = mockClient(S3Client)
  * An in-memory bucket behind the mocked S3 client. Listings honour `Prefix`
  * and `Delimiter` and come back two entries a page, so every caller has to
  * follow continuation tokens. Like S3's, a token resumes after the last key
- * returned, so deleting a page while listing skips nothing.
+ * returned, so deleting a page while listing skips nothing. Objects are
+ * last modified before the run started unless given in `writtenDuringRun`.
  */
-function fakeBucket(keys: string[]) {
-  const objects = new Set(keys)
+function fakeBucket(keys: string[], writtenDuringRun: string[] = []) {
+  const objects = new Set([...keys, ...writtenDuringRun])
+  const lastModified = (key: string) => (writtenDuringRun.includes(key) ? new Date(STARTED_AT.getTime() + 1000) : BEFORE_START)
 
   s3Mock.on(ListObjectsV2Command).callsFake((input: ListObjectsV2CommandInput) => {
     expect(input.Bucket).toBe(BUCKET)
@@ -35,7 +38,7 @@ function fakeBucket(keys: string[]) {
     const page = remaining.slice(0, PAGE_SIZE)
     const next = remaining.length > PAGE_SIZE ? page[page.length - 1] : undefined
     return {
-      Contents: page.filter((entry) => !input.Delimiter || !entry.endsWith(input.Delimiter)).map((Key) => ({ Key })),
+      Contents: page.filter((entry) => !input.Delimiter || !entry.endsWith(input.Delimiter)).map((Key) => ({ Key, LastModified: lastModified(Key) })),
       CommonPrefixes: input.Delimiter ? page.filter((entry) => entry.endsWith(input.Delimiter!)).map((Prefix) => ({ Prefix })) : undefined,
       IsTruncated: next !== undefined,
       NextContinuationToken: next,
@@ -71,6 +74,7 @@ function run(args: string[], rows: RecipeRow[]) {
     persistence: createInMemoryRecipePersistence(rows),
     s3: new S3Client({}),
     bucketName: BUCKET,
+    startedAt: STARTED_AT,
   })
 }
 
@@ -98,24 +102,33 @@ describe('dry run', () => {
 describe('--apply', () => {
   it('deletes every object under the orphaned prefixes and nothing else', async () => {
     const stepImages = (slug: string) => [`recipes/${slug}/step-a-thumb.webp`, `recipes/${slug}/step-b-thumb.webp`, `uploads/recipes/${slug}/step-a`]
-    const kept = [...imagesOf('pancakes'), ...stepImages('pancakes'), ...imagesOf('drafty')]
+    const kept = [...imagesOf('pancakes'), ...stepImages('pancakes')]
     const bucket = fakeBucket([...kept, ...imagesOf('gone-soup'), ...stepImages('gone-soup'), ...imagesOf('old-stew')])
 
-    const result = await run(['--apply'], [recipe('r1', 'pancakes'), recipe('r2', 'drafty', { status: 'draft', ttl: NOW_SECONDS + 60 })])
+    const result = await run(['--apply'], [recipe('r1', 'pancakes')])
 
     expect(result.code).toBe(0)
     expect(result.message).toContain('recipes/gone-soup/')
     expect(result.message).toContain('uploads/recipes/old-stew/')
     expect([...bucket].sort()).toEqual([...kept].sort())
-    })
+  })
 
   it('keeps the images of an expired Draft that DynamoDB has not deleted yet', async () => {
     const bucket = fakeBucket([...imagesOf('stale-draft'), ...imagesOf('gone-soup')])
 
-    const result = await run(['--apply'], [recipe('r1', 'stale-draft', { status: 'draft', ttl: NOW_SECONDS - 3600 })])
+    const result = await run(['--apply'], [recipe('r1', 'stale-draft', { status: 'draft', ttl: 1 })])
 
     expect(result.message).not.toContain('stale-draft')
     expect([...bucket].sort()).toEqual(imagesOf('stale-draft').sort())
+  })
+
+  it('keeps an object written under an orphaned prefix after the run started', async () => {
+    const newUpload = 'uploads/recipes/gone-soup/cover'
+    const bucket = fakeBucket(imagesOf('gone-soup').filter((key) => key !== newUpload), [newUpload])
+
+    await run(['--apply'], [])
+
+    expect([...bucket]).toEqual([newUpload])
   })
 })
 

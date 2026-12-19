@@ -22,6 +22,7 @@ export interface OrphanDeps {
   readonly persistence: RecipePersistence
   readonly s3: S3Client
   readonly bucketName: string
+  readonly startedAt: Date
 }
 
 async function slugPrefixesUnder(root: string, { s3, bucketName }: OrphanDeps): Promise<string[]> {
@@ -48,11 +49,13 @@ async function orphanedPrefixes(deps: OrphanDeps): Promise<string[]> {
   return orphaned
 }
 
-async function deletePrefix(prefix: string, { s3, bucketName }: OrphanDeps): Promise<void> {
+async function deletePrefix(prefix: string, { s3, bucketName, startedAt }: OrphanDeps): Promise<void> {
   let token: string | undefined
   do {
     const page = await s3.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix, ContinuationToken: token }))
-    const objects = (page.Contents ?? []).map(({ Key }) => ({ Key: Key! }))
+    const objects = (page.Contents ?? [])
+      .filter(({ LastModified }) => LastModified && LastModified < startedAt)
+      .map(({ Key }) => ({ Key: Key! }))
     if (objects.length > 0) {
       const result = await s3.send(new DeleteObjectsCommand({ Bucket: bucketName, Delete: { Objects: objects } }))
       if (result.Errors?.length) throw new Error(`Could not delete under ${prefix}: ${result.Errors.map(({ Key, Code }) => `${Key} (${Code})`).join(', ')}`)
@@ -61,7 +64,7 @@ async function deletePrefix(prefix: string, { s3, bucketName }: OrphanDeps): Pro
   } while (token)
 }
 
-const USAGE = ['Usage:', '  pnpm recipes:image-orphans          report orphaned prefixes', '  pnpm recipes:image-orphans --apply  delete them'].join('\n')
+const USAGE = ['Usage:', '  pnpm recipe-images:orphans          report orphaned prefixes', '  pnpm recipe-images:orphans --apply  delete them'].join('\n')
 
 /**
  * Reports the orphaned prefixes, or deletes them given `--apply`. Exit code 0
@@ -85,7 +88,7 @@ async function productionDeps(): Promise<OrphanDeps> {
   const s3 = new S3Client({ region: REGION })
   const bucketName = `akli-recipe-images-${Account}-${REGION}`
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }))
-  return { persistence: createDynamoRecipePersistence({ client, s3, tableName: 'recipes', bucketName }), s3, bucketName }
+  return { persistence: createDynamoRecipePersistence({ client, s3, tableName: 'recipes', bucketName }), s3, bucketName, startedAt: new Date() }
 }
 
 if (require.main === module) {

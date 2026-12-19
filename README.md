@@ -82,7 +82,7 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 | `pnpm lint` | Run ESLint |
 | `pnpm typecheck` | Type-check the TypeScript |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
-| `pnpm recipes:image-orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images") |
+| `pnpm recipe-images:orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images") |
 
 Terraform checks, from the repo root:
 
@@ -147,11 +147,11 @@ The top list is cached at the edge for 30 s, so a deleted or renamed entry can s
 The `recipes-image-cleanup` function removes the images of every recipe deleted or expired since it was deployed (ADR 0004). Images orphaned before then are removed once by a script, run locally with AWS credentials that can read the `recipes` table and list and delete in the recipe image bucket in `eu-west-2`:
 
 ```bash
-pnpm recipes:image-orphans          # dry run: lists what it would delete
-pnpm recipes:image-orphans --apply  # deletes it
+pnpm recipe-images:orphans          # dry run: lists what it would delete
+pnpm recipe-images:orphans --apply  # deletes it
 ```
 
-A slug prefix under `recipes/` or `uploads/recipes/` is orphaned when no row in the table holds its slug. An expired Draft that DynamoDB has not deleted yet still holds its slug, because the stream cleans its images up when the row goes. The script finds the bucket from the account of the credentials it runs with. It exits 2 on bad usage.
+A slug prefix under `recipes/` or `uploads/recipes/` is orphaned when no row in the table holds its slug. An expired Draft that DynamoDB has not deleted yet still holds its slug, because the stream cleans its images up when the row goes. Objects written after the script started are kept, so a recipe created on an orphaned slug mid-run keeps its new images. The script finds the bucket from the account of the credentials it runs with. It exits 2 on bad usage.
 
 ## Tags
 

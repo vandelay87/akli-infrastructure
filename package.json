@@ -13,7 +13,7 @@
     "test:contract": "jest --config jest.contract.config.js",
     "lint": "eslint .",
     "paper-plane:moderate": "ts-node scripts/paper-plane-moderate.ts",
-    "recipes:image-orphans": "ts-node scripts/recipe-images-orphans.ts"
+    "recipe-images:orphans": "ts-node scripts/recipe-images-orphans.ts"
   },
   "devDependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1191.0",
