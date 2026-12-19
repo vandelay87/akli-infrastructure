@@ -59,6 +59,7 @@ Every removed recipe row, whether deleted or expired, has its images cleaned up 
   - Presign an upload URL.
 
   Preconditions are a small closed union. Each one has a DynamoDB condition expression and an in-memory equivalent, and the contract suite proves the two agree.
+
 - **The DynamoDB+S3 adapter** is given its DynamoDB client, S3 client, table name and bucket name. It reads no environment variables when the module is imported. The Lambda entry points read the environment and build the adapter. The adapter pages every query and every listing to the end.
 - **The in-memory adapter** keeps rows in a map and records the image objects it was asked to delete, so tests can check them.
 - **Outcomes:** `ok`, `not_found`, `slug_taken`, `slug_locked`, `conflict`, `invalid` (publish checks, with the same field errors as today) and `invalid_field`. The store returns domain types, including a `processedAt` on each Slot's image. Converting `imageStatus` into those types moves from `composeImageProcessedAt` into the adapter.
@@ -134,6 +135,7 @@ A test states a lifecycle rule or an HTTP behaviour someone would notice ("publi
   - Expired rows are still returned to the store, which does its own filtering.
 
   The DynamoDB run needs DynamoDB Local. It runs as `pnpm test:contract`, so `pnpm test` stays Docker-free. CI runs it against an `amazon/dynamodb-local` service container in `check-and-plan`, before the plan.
+
 - **Schema check:** the DynamoDB adapter's test table is built from a schema constant exported by the adapter. A unit test checks that constant against the table's indexes in `terraform/prod/recipes.tf`.
 - **S3 side of the adapter, cleanup function and resizer:** tested with `aws-sdk-client-mock`, as the repo does today. The cleanup tests cover full paging, both prefixes, the `LastModified` guard and ignoring non-`REMOVE` records.
 - **Terraform:** a root `terraform test` checks that the stream is on with `OLD_IMAGE`, that the event source mapping filters to `REMOVE` with an on-failure destination, and that the cleanup function can reach only the recipe image bucket.
@@ -150,15 +152,18 @@ A test states a lifecycle rule or an HTTP behaviour someone would notice ("publi
 
 ## Further Notes
 
-- The ticket order keeps `main` deployable throughout. Until ticket 4, `delete` still removes images synchronously, now with full paging and with the row deleted first. Ticket 4 switches it to row-only in the same change that turns on the stream, so there is never a version where nothing removes the images.
+- The ticket order keeps `main` deployable throughout. Until ticket 5, `delete` still removes images synchronously, now with full paging and with the row deleted first. Ticket 5 switches it to row-only in the same change that turns on the stream, so there is never a version where nothing removes the images.
 - The image key scheme stays in `recipe-image.ts`. The store, the adapter, the cleanup function and the script all derive keys and prefixes from it.
 
 ## Build tickets
 
-| #   | Ticket                                                                                                                                                                           | Blocked by |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 1   | Persistence port, in-memory and DynamoDB+S3 adapters, contract suite, `pnpm test:contract` with DynamoDB Local in CI, schema check against `recipes.tf`                       | Nothing    |
-| 2   | Recipe store core with the recipe handler moved onto it: reads, `create`, `patch` (only editable fields accepted), `publish`/`unpublish`, Draft Expiry, deleting an expired Draft that holds a wanted slug, removing dropped images; `delete` removes the row and then every image (paged), synchronously | 1          |
-| 3   | `startImageUpload` and `markImageProcessed`, with the in-progress-upload lock; image handler and resizer moved onto the store; resizer removes its own variants when the recipe is gone | 2          |
-| 4   | Stream cleanup: table stream, `recipes-image-cleanup` function, filtered event source mapping, on-failure queue, Terraform tests; `delete` becomes row-only; README updated | 3          |
-| 5   | Orphan backfill script, tested; the owner runs it once after ticket 4 is deployed                                                                                                      | 4          |
+Planning issue: [#347](https://github.com/vandelay87/akli-infrastructure/issues/347).
+
+| #   | Ticket                                                                                                                         | Blocked by |
+| --- | ------------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| 1   | [Recipe reads through the Recipe store](https://github.com/vandelay87/akli-infrastructure/issues/348)                          | Nothing    |
+| 2   | [Create, publish, unpublish and delete through the Recipe store](https://github.com/vandelay87/akli-infrastructure/issues/351) | 1          |
+| 3   | [Edit (PATCH) through the Recipe store, editable fields only](https://github.com/vandelay87/akli-infrastructure/issues/349)    | 2          |
+| 4   | [Uploads and image processing through the Recipe store](https://github.com/vandelay87/akli-infrastructure/issues/352)          | 3          |
+| 5   | [Stream cleanup of removed recipes' images](https://github.com/vandelay87/akli-infrastructure/issues/353)                      | 2, 4       |
+| 6   | [Orphan recipe image backfill script](https://github.com/vandelay87/akli-infrastructure/issues/350)                            | 5          |
