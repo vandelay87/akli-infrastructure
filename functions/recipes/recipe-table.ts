@@ -3,9 +3,7 @@ import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  PutCommand,
   UpdateCommand,
-  DeleteCommand,
   type UpdateCommandInput,
   type UpdateCommandOutput,
 } from '@aws-sdk/lib-dynamodb'
@@ -48,14 +46,6 @@ export async function queryRecipeIdsBySlug(slug: string): Promise<(string | unde
 export async function findIdBySlug(slug: string): Promise<string | undefined> {
   const [id] = await queryRecipeIdsBySlug(slug)
   return id
-}
-
-export async function putRecipe(item: Record<string, unknown>): Promise<void> {
-  await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }))
-}
-
-export async function deleteRecipe(id: string): Promise<void> {
-  await docClient.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { id } }))
 }
 
 // Update seam: owns the table name and client; callers supply the rest of the

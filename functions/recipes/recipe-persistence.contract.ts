@@ -1,10 +1,14 @@
-import type { RecipePersistence, RecipeRow } from './recipe-persistence'
+import type { Precondition, RecipePersistence, RecipeRow } from './recipe-persistence'
 
 export const CONTRACT_PAGE_SIZE = 2
 
 export type PersistenceSetup = (rows: readonly RecipeRow[]) => Promise<RecipePersistence>
 
 const PAST_TTL = 1_000_000
+const NOW_SECONDS = 2_000_000
+const FUTURE_TTL = 3_000_000
+const live = { kind: 'live', nowSeconds: NOW_SECONDS } as const
+const expiredDraft = { kind: 'expired_draft', nowSeconds: NOW_SECONDS } as const
 
 function row(id: string, overrides: Record<string, unknown> = {}): RecipeRow {
   return {
@@ -14,7 +18,7 @@ function row(id: string, overrides: Record<string, unknown> = {}): RecipeRow {
     status: 'published',
     authorId: 'author-1',
     tags: ['Italian'],
-    createdAt: `2026-01-${id.padStart(2, '0')}T00:00:00Z`,
+    createdAt: new Date(Date.UTC(2026, 0, 1) + Number(id) * 60_000).toISOString(),
     ...overrides,
   }
 }
@@ -74,6 +78,68 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
       expect(await persistence.getById('1')).toEqual(expect.objectContaining({ ttl: PAST_TTL }))
       expect(ids(await persistence.queryByStatus('draft'))).toEqual(['1'])
       expect(ids(await persistence.findBySlug('slug-1'))).toEqual(['1'])
+    })
+
+    describe('commit', () => {
+      it('creates a row when the id is absent', async () => {
+        const persistence = await setup([])
+
+        const result = await persistence.commit('1', { set: { slug: 'new', status: 'draft', tags: ['Vegan'] } }, { kind: 'absent' })
+
+        expect(result).toEqual({ committed: true, recipe: expect.objectContaining({ id: '1', slug: 'new', tags: ['Vegan'] }) })
+        expect(await persistence.getById('1')).toEqual(expect.objectContaining({ slug: 'new' }))
+      })
+
+      it('refuses to create over an existing row', async () => {
+        const persistence = await setup([row('1')])
+
+        expect(await persistence.commit('1', { set: { title: 'Overwritten' } }, { kind: 'absent' })).toEqual({ committed: false })
+        expect(await persistence.getById('1')).toEqual(expect.objectContaining({ title: 'Recipe 1' }))
+      })
+
+      it('sets and removes attributes on a live row, returning the new recipe', async () => {
+        const persistence = await setup([row('1', { status: 'draft', ttl: FUTURE_TTL })])
+
+        const result = await persistence.commit('1', { set: { status: 'published' }, remove: ['ttl'] }, live)
+
+        expect(result).toEqual({ committed: true, recipe: expect.objectContaining({ id: '1', status: 'published', title: 'Recipe 1' }) })
+        expect(result.committed && result.recipe).not.toHaveProperty('ttl')
+        expect(await persistence.getById('1')).not.toHaveProperty('ttl')
+      })
+
+      it.each<[string, RecipeRow[]]>([
+        ['a missing row', []],
+        ['an expired Draft', [row('1', { status: 'draft', ttl: PAST_TTL })]],
+      ])('refuses a live-only commit to %s', async (_, rows) => {
+        const persistence = await setup(rows)
+
+        expect(await persistence.commit('1', { set: { title: 'Changed' } }, live)).toEqual({ committed: false })
+        expect((await persistence.getById('1'))?.title).not.toBe('Changed')
+      })
+    })
+
+    describe('delete a row', () => {
+      it.each<[string, RecipeRow, Precondition, boolean]>([
+        ['an expired Draft, if it is still an expired Draft', row('1', { status: 'draft', ttl: PAST_TTL }), expiredDraft, true],
+        ['a live Draft, if it is an expired Draft', row('1', { status: 'draft', ttl: FUTURE_TTL }), expiredDraft, false],
+        ['a Published Recipe, if it is an expired Draft', row('1', { ttl: PAST_TTL }), expiredDraft, false],
+        ['a live recipe, if it is live', row('1'), live, true],
+        ['an expired Draft, if it is live', row('1', { status: 'draft', ttl: PAST_TTL }), live, false],
+      ])('deleting %s', async (_, seeded, precondition, deleted) => {
+        const persistence = await setup([seeded])
+
+        expect(await persistence.deleteRow('1', precondition)).toBe(deleted)
+        expect(await persistence.getById('1')).toEqual(deleted ? undefined : expect.objectContaining({ id: '1' }))
+      })
+
+      it.each<[string, Precondition]>([
+        ['expired_draft', expiredDraft],
+        ['live', live],
+      ])('refuses a missing row under %s', async (_, precondition) => {
+        const persistence = await setup([])
+
+        expect(await persistence.deleteRow('1', precondition)).toBe(false)
+      })
     })
   })
 }

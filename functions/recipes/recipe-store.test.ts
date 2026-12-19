@@ -24,9 +24,12 @@ const draft = (overrides: Record<string, unknown> = {}) =>
 const expiredDraft = (overrides: Record<string, unknown> = {}) =>
   row({ status: 'draft', ttl: NOW_SECONDS - 1, ...overrides })
 
-function storeWith(...rows: RecipeRow[]) {
-  return createRecipeStore({ persistence: createInMemoryRecipePersistence(rows), clock: () => NOW })
+function setup(...rows: RecipeRow[]) {
+  const persistence = createInMemoryRecipePersistence(rows)
+  return { persistence, store: createRecipeStore({ persistence, clock: () => NOW }) }
 }
+
+const storeWith = (...rows: RecipeRow[]) => setup(...rows).store
 
 describe('Recipe store reads', () => {
   describe('get by id', () => {
@@ -146,6 +149,206 @@ describe('Recipe store reads', () => {
         }),
       })
       expect(result.outcome === 'ok' && result.recipe).not.toHaveProperty('imageStatus')
+    })
+  })
+})
+
+const DRAFT_EXPIRY_SECONDS = 30 * 24 * 60 * 60
+const author = { id: 'author-1', name: 'Akli' }
+
+describe('Recipe store lifecycle', () => {
+  describe('create', () => {
+    it('makes a Draft that expires 30 days from now, readable by id', async () => {
+      const store = storeWith()
+
+      const created = await store.create({ slug: 'beans-on-toast', author })
+
+      expect(created).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ slug: 'beans-on-toast', status: 'draft', ttl: NOW_SECONDS + DRAFT_EXPIRY_SECONDS, authorId: 'author-1' }),
+      })
+      const id = created.outcome === 'ok' ? created.recipe.id : ''
+      expect(await store.getById(id)).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ slug: 'beans-on-toast' }) })
+    })
+
+    it('generates a draft-<id> slug when none is requested', async () => {
+      const created = await storeWith().create({ author })
+
+      expect(created.outcome === 'ok' && created.recipe.slug).toBe(created.outcome === 'ok' && `draft-${created.recipe.id.slice(0, 8)}`)
+    })
+
+    it.each([
+      ['a Published Recipe', row()],
+      ['a live Draft', draft()],
+    ])('refuses a slug held by %s with slug_taken', async (_, holder) => {
+      const store = storeWith(holder)
+
+      expect(await store.create({ slug: 'lamb-ragu', author })).toEqual({ outcome: 'slug_taken' })
+      expect(await store.listForAdmin()).toHaveLength(1)
+    })
+
+    it('claims a slug held only by an expired Draft, deleting that Draft', async () => {
+      const { store, persistence } = setup(expiredDraft({ id: 'old-draft' }))
+
+      const created = await store.create({ slug: 'lamb-ragu', author })
+
+      expect(created).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ slug: 'lamb-ragu' }) })
+      expect(await persistence.getById('old-draft')).toBeUndefined()
+    })
+
+    it('returns slug_taken when the expired Draft was refreshed before it could be deleted', async () => {
+      const persistence = createInMemoryRecipePersistence([draft({ id: 'refreshed' })])
+      const staleLookup = { ...persistence, findBySlug: async () => [{ id: 'refreshed', tags: [], status: 'draft' as const, ttl: NOW_SECONDS - 1 }] }
+      const store = createRecipeStore({ persistence: staleLookup, clock: () => NOW })
+
+      expect(await store.create({ slug: 'lamb-ragu', author })).toEqual({ outcome: 'slug_taken' })
+      expect(await persistence.getById('refreshed')).toBeDefined()
+    })
+  })
+
+  describe('publish', () => {
+    const stepA = 'a0000000-0000-4000-8000-000000000001'
+    const stepB = 'a0000000-0000-4000-8000-000000000002'
+    const coverKey = 'recipes/lamb-ragu/cover'
+    const stepKey = (stepId: string) => `recipes/lamb-ragu/step-${stepId}`
+
+    const publishable = (overrides: Record<string, unknown> = {}) =>
+      draft({
+        intro: 'A rich ragu.',
+        coverImage: { alt: 'A bowl of ragu' },
+        ingredients: [{ item: 'lamb' }],
+        steps: [{ stepId: stepA, order: 1, text: 'Sear.' }],
+        imageStatus: { [coverKey]: 100 },
+        updatedAt: '2026-04-08T12:00:00Z',
+        ...overrides,
+      })
+
+    it('makes a ready Draft a Published Recipe with no expiry', async () => {
+      const { store, persistence } = setup(publishable())
+
+      const result = await store.publish('recipe-1')
+
+      expect(result).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ status: 'published', updatedAt: NOW.toISOString() }) })
+      expect(result.outcome === 'ok' && result.recipe).not.toHaveProperty('ttl')
+      expect(await persistence.getById('recipe-1')).not.toHaveProperty('ttl')
+    })
+
+    it('is idempotent: publishing a Published Recipe returns it unchanged', async () => {
+      const store = storeWith(publishable({ status: 'published', ttl: undefined }))
+
+      const result = await store.publish('recipe-1')
+
+      expect(result).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ status: 'published', updatedAt: '2026-04-08T12:00:00Z' }) })
+    })
+
+    it('returns invalid with an error for each missing required field', async () => {
+      const store = storeWith(publishable({ title: '', intro: '  ', coverImage: {}, ingredients: [], steps: [] }))
+
+      expect(await store.publish('recipe-1')).toEqual({
+        outcome: 'invalid',
+        errors: {
+          title: 'title is required',
+          intro: 'intro is required',
+          coverImage: { alt: 'coverImage.alt is required' },
+          ingredients: 'At least one ingredient is required',
+          steps: 'At least one step is required',
+        },
+      })
+    })
+
+    it('returns invalid when a step has empty text', async () => {
+      const store = storeWith(publishable({ steps: [{ stepId: stepA, order: 1, text: '   ' }] }))
+
+      expect(await store.publish('recipe-1')).toEqual({ outcome: 'invalid', errors: { steps: 'Every step must have non-empty text' } })
+    })
+
+    it('returns invalid while the cover image or a step image is still processing', async () => {
+      const store = storeWith(
+        publishable({
+          steps: [
+            { stepId: stepA, order: 1, text: 'Sear.', image: { alt: 'seared' } },
+            { stepId: stepB, order: 2, text: 'Simmer.', image: { alt: 'simmering' } },
+          ],
+          imageStatus: { [stepKey(stepA)]: 100 },
+        }),
+      )
+
+      expect(await store.publish('recipe-1')).toEqual({
+        outcome: 'invalid',
+        errors: {
+          coverImage: { processedAt: 'Cover image still processing' },
+          stepImages: [{ order: 2, processedAt: 'Step image still processing' }],
+        },
+      })
+    })
+
+    it('applies the checks to a Published Recipe too', async () => {
+      const store = storeWith(publishable({ status: 'published', ttl: undefined, title: '' }))
+
+      expect(await store.publish('recipe-1')).toEqual({ outcome: 'invalid', errors: { title: 'title is required' } })
+    })
+
+    it('returns not_found for a missing recipe or an expired Draft', async () => {
+      const store = storeWith(publishable({ ttl: NOW_SECONDS - 1 }))
+
+      expect(await store.publish('recipe-1')).toEqual({ outcome: 'not_found' })
+      expect(await store.publish('missing')).toEqual({ outcome: 'not_found' })
+    })
+  })
+
+  describe('unpublish', () => {
+    it('turns a Published Recipe back into a Draft that expires 30 days from now', async () => {
+      const store = storeWith(row())
+
+      expect(await store.unpublish('recipe-1')).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ status: 'draft', ttl: NOW_SECONDS + DRAFT_EXPIRY_SECONDS, updatedAt: NOW.toISOString() }),
+      })
+    })
+
+    it('is idempotent: unpublishing a Draft returns it unchanged', async () => {
+      const store = storeWith(draft())
+
+      expect(await store.unpublish('recipe-1')).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ status: 'draft', ttl: NOW_SECONDS + 60 }) })
+    })
+
+    it('returns not_found for a missing recipe or an expired Draft', async () => {
+      const store = storeWith(expiredDraft())
+
+      expect(await store.unpublish('recipe-1')).toEqual({ outcome: 'not_found' })
+      expect(await store.unpublish('missing')).toEqual({ outcome: 'not_found' })
+    })
+  })
+
+  describe('delete', () => {
+    it("removes the row, then the slug's images", async () => {
+      const persistence = createInMemoryRecipePersistence([row()])
+      const rowPresentWhenImagesRemoved: boolean[] = []
+      const store = createRecipeStore({
+        persistence: {
+          ...persistence,
+          async removeImagesOf(slug) {
+            rowPresentWhenImagesRemoved.push((await persistence.getById('recipe-1')) !== undefined)
+            await persistence.removeImagesOf(slug)
+          },
+        },
+        clock: () => NOW,
+      })
+
+      expect(await store.delete('recipe-1')).toEqual({ outcome: 'ok' })
+
+      expect(await persistence.getById('recipe-1')).toBeUndefined()
+      expect(persistence.slugsWithImagesRemoved).toEqual(['lamb-ragu'])
+      expect(rowPresentWhenImagesRemoved).toEqual([false])
+    })
+
+    it('returns not_found for a missing recipe or an expired Draft, removing nothing', async () => {
+      const { store, persistence } = setup(expiredDraft())
+
+      expect(await store.delete('recipe-1')).toEqual({ outcome: 'not_found' })
+      expect(await store.delete('missing')).toEqual({ outcome: 'not_found' })
+      expect(await persistence.getById('recipe-1')).toBeDefined()
+      expect(persistence.slugsWithImagesRemoved).toEqual([])
     })
   })
 })
