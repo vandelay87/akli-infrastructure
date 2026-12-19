@@ -4,6 +4,7 @@ import { applyChange, commitFailure, holds, recipeFromRow, tagsOf, type RecipePe
 const newestFirst = (a: RecipeRow, b: RecipeRow): number => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''))
 
 export interface InMemoryRecipePersistence extends RecipePersistence {
+  readonly rows: ReadonlyMap<string, RecipeRow>
   readonly slugsWithImagesRemoved: readonly string[]
   readonly deletedImages: readonly RecipeImage[]
 }
@@ -16,6 +17,7 @@ export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = [])
   const where = (match: (row: RecipeRow) => boolean): RecipeRow[] => [...rows.values()].filter(match)
 
   return {
+    rows,
     slugsWithImagesRemoved,
     deletedImages,
 

@@ -71,7 +71,9 @@ const NOT_FOUND: ReadOutcome = { outcome: 'not_found' }
 
 export const DRAFT_EXPIRY_SECONDS = 30 * 24 * 60 * 60
 
-export const UPLOAD_WINDOW_SECONDS = 15 * 60
+export const UPLOAD_URL_SECONDS = 15 * 60
+
+const UPLOAD_LOCK_SECONDS = UPLOAD_URL_SECONDS + 5 * 60
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -319,11 +321,11 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       const image = { slug, slot }
       const result = await persistence.commit(
         id,
-        { set: {}, startUpload: { image, lapsesAt: Math.floor(nowSeconds()) + UPLOAD_WINDOW_SECONDS } },
+        { set: {}, startUpload: { image, lapsesAt: Math.floor(nowSeconds()) + UPLOAD_LOCK_SECONDS, nowSeconds: nowSeconds() } },
         { kind: 'at_slug', nowSeconds: nowSeconds(), slug },
       )
       if (!result.committed) return { outcome: 'conflict' }
-      return { outcome: 'ok', uploadUrl: await persistence.presignUpload(image, UPLOAD_WINDOW_SECONDS) }
+      return { outcome: 'ok', uploadUrl: await persistence.presignUpload(image, UPLOAD_URL_SECONDS) }
     },
 
     async markImageProcessed(image) {

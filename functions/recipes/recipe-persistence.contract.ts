@@ -3,7 +3,11 @@ import type { Precondition, RecipePersistence, RecipeRow } from './recipe-persis
 
 export const CONTRACT_PAGE_SIZE = 2
 
-export type PersistenceSetup = (rows: readonly RecipeRow[]) => Promise<RecipePersistence>
+export interface PersistenceUnderTest extends RecipePersistence {
+  storedRow(id: string): Promise<RecipeRow | undefined>
+}
+
+export type PersistenceSetup = (rows: readonly RecipeRow[]) => Promise<PersistenceUnderTest>
 
 const PAST_TTL = 1_000_000
 const NOW_SECONDS = 2_000_000
@@ -189,7 +193,7 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
         ])('records an upload in progress on %s, holding the Slug Lock', async (_, seeded) => {
           const persistence = await setup([seeded])
 
-          await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL } }, live)
+          await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL, nowSeconds: NOW_SECONDS } }, live)
 
           expect(await persistence.getById('1')).toEqual(expect.objectContaining({ uploadsLapseAt: FUTURE_TTL }))
           expect(await persistence.commit('1', { set: { slug: 'renamed' } }, unlocked)).toEqual({ committed: false, reason: 'slug_locked' })
@@ -217,10 +221,29 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
           expect(await persistence.getById('1')).toEqual(expect.objectContaining({ steps: [{ stepId, image: { alt: 'step', processedAt: 1234 } }] }))
         })
 
+        it('forgets uploads that have lapsed when an upload starts, keeping the rest', async () => {
+          const stepKey = `recipes/slug-1/step-${stepId}`
+          const persistence = await setup([
+            row('1', { uploadsInProgress: { 'recipes/slug-1/old': PAST_TTL, 'recipes/slug-1/now': NOW_SECONDS, [stepKey]: FUTURE_TTL } }),
+          ])
+
+          await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL, nowSeconds: NOW_SECONDS } }, live)
+
+          expect((await persistence.storedRow('1'))?.uploadsInProgress).toEqual({ 'recipes/slug-1/cover': FUTURE_TTL, [stepKey]: FUTURE_TTL })
+        })
+
+        it('restarts a lapsed upload of the same image', async () => {
+          const persistence = await setup([row('1', { uploadsInProgress: { 'recipes/slug-1/cover': PAST_TTL } })])
+
+          await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL, nowSeconds: NOW_SECONDS } }, live)
+
+          expect((await persistence.storedRow('1'))?.uploadsInProgress).toEqual({ 'recipes/slug-1/cover': FUTURE_TTL })
+        })
+
         it('records no upload on a missing row', async () => {
           const persistence = await setup([])
 
-          expect(await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL } }, live)).toEqual({
+          expect(await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL, nowSeconds: NOW_SECONDS } }, live)).toEqual({
             committed: false,
             reason: 'precondition_failed',
           })

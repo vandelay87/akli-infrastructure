@@ -149,11 +149,11 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     }
   }
 
-  async function uploadKeysOf(id: string): Promise<string[]> {
+  async function uploadsOf(id: string): Promise<Record<string, number>> {
     const result = await client.send(
       new GetCommand({ TableName: tableName, Key: { id }, ConsistentRead: true, ProjectionExpression: '#uploads', ExpressionAttributeNames: { '#uploads': 'uploadsInProgress' } }),
     )
-    return Object.keys((result.Item?.uploadsInProgress as Record<string, unknown> | undefined) ?? {})
+    return (result.Item?.uploadsInProgress as Record<string, number> | undefined) ?? {}
   }
 
   async function getById(id: string): Promise<Recipe | undefined> {
@@ -199,7 +199,12 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
         ...(forgetImages.length > 0 || markProcessed ? ['imageStatus'] : []),
         ...(startUpload || markProcessed ? ['uploadsInProgress'] : []),
       ])
-      const condition = conditionFor(precondition, precondition.kind === 'slug_unlocked' ? await uploadKeysOf(id) : [])
+      const condition = conditionFor(precondition, precondition.kind === 'slug_unlocked' ? Object.keys(await uploadsOf(id)) : [])
+      const lapsedUploads = startUpload
+        ? Object.entries(await uploadsOf(id))
+            .filter(([key, lapsesAt]) => lapsesAt <= startUpload.nowSeconds && key !== processedKey(startUpload.image))
+            .map(([key]) => key)
+        : []
       const setNames = Object.keys(set).filter((attribute) => attribute !== 'id')
       const sets = [
         ...setNames.map((_, index) => `#s${index} = :s${index}`),
@@ -210,6 +215,7 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
         ...remove.map((_, index) => `#r${index}`),
         ...forgetImages.map((_, index) => `#imageStatus.#f${index}`),
         ...(markProcessed ? ['#uploads.#processed'] : []),
+        ...lapsedUploads.map((_, index) => `#uploads.#lapsed${index}`),
       ]
       const clauses = [sets.length > 0 ? `SET ${sets.join(', ')}` : '', removals.length > 0 ? `REMOVE ${removals.join(', ')}` : '']
       try {
@@ -218,7 +224,10 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
             TableName: tableName,
             Key: { id },
             UpdateExpression: clauses.filter(Boolean).join(' '),
-            ConditionExpression: condition.ConditionExpression,
+            ConditionExpression: [
+              `(${condition.ConditionExpression})`,
+              ...lapsedUploads.map((_, index) => `#uploads.#lapsed${index} <= :uploadsNow`),
+            ].join(' AND '),
             ExpressionAttributeNames: {
               ...condition.ExpressionAttributeNames,
               ...Object.fromEntries(setNames.map((attribute, index) => [`#s${index}`, attribute])),
@@ -228,11 +237,13 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
               ...Object.fromEntries(forgetImages.map((image, index) => [`#f${index}`, processedKey(image)])),
               ...(startUpload ? { '#upload': processedKey(startUpload.image) } : {}),
               ...(markProcessed ? { '#processed': processedKey(markProcessed.image) } : {}),
+              ...Object.fromEntries(lapsedUploads.map((key, index) => [`#lapsed${index}`, key])),
             },
             ExpressionAttributeValues: {
               ...condition.ExpressionAttributeValues,
               ...Object.fromEntries(setNames.map((attribute, index) => [`:s${index}`, set[attribute]])),
               ...(startUpload ? { ':uploadLapsesAt': startUpload.lapsesAt } : {}),
+              ...(lapsedUploads.length > 0 ? { ':uploadsNow': startUpload?.nowSeconds } : {}),
               ...(markProcessed ? { ':processedAt': markProcessed.processedAt } : {}),
             },
             ReturnValues: 'ALL_OLD',

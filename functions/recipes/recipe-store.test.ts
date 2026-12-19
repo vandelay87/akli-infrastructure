@@ -1,7 +1,7 @@
 import { coverImageOf, stepImageOf } from './recipe-image'
 import type { RecipeRow } from './recipe-persistence'
 import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
-import { createRecipeStore, UPLOAD_WINDOW_SECONDS } from './recipe-store'
+import { createRecipeStore } from './recipe-store'
 
 const NOW = new Date('2026-12-19T12:00:00Z')
 const NOW_SECONDS = NOW.getTime() / 1000
@@ -636,27 +636,27 @@ describe('Recipe store image uploads', () => {
   const secondsAfter = (seconds: number) => new Date(NOW.getTime() + seconds * 1000)
 
   describe('starting an upload', () => {
-    it('returns an upload URL for the slot, valid for the upload window', async () => {
+    it('returns an upload URL for the slot, valid for 15 minutes', async () => {
       const { store } = clocked(draft({ steps: [{ stepId }] }))
 
       expect(await store.startImageUpload('recipe-1', cover)).toEqual({
         outcome: 'ok',
-        uploadUrl: `memory://uploads/recipes/lamb-ragu/cover?expiresIn=${UPLOAD_WINDOW_SECONDS}`,
+        uploadUrl: `memory://uploads/recipes/lamb-ragu/cover?expiresIn=${15 * 60}`,
       })
       expect(await store.startImageUpload('recipe-1', { kind: 'step', stepId })).toEqual({
         outcome: 'ok',
-        uploadUrl: `memory://uploads/recipes/lamb-ragu/step-${stepId}?expiresIn=${UPLOAD_WINDOW_SECONDS}`,
+        uploadUrl: `memory://uploads/recipes/lamb-ragu/step-${stepId}?expiresIn=${15 * 60}`,
       })
     })
 
-    it('holds the Slug Lock until the upload window runs out', async () => {
+    it('holds the Slug Lock for 5 minutes past the URL expiry, so an upload started at the last moment can still be processed', async () => {
       const { store, clock } = clocked(row({ imageStatus: {} }))
       await store.startImageUpload('recipe-1', cover)
 
-      clock.now = secondsAfter(UPLOAD_WINDOW_SECONDS - 1)
+      clock.now = secondsAfter(20 * 60 - 1)
       expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({ outcome: 'slug_locked' })
 
-      clock.now = secondsAfter(UPLOAD_WINDOW_SECONDS)
+      clock.now = secondsAfter(20 * 60)
       expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({
         outcome: 'ok',
         recipe: expect.objectContaining({ slug: 'lamb-shoulder-ragu' }),

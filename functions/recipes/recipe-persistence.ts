@@ -39,7 +39,7 @@ export interface RecipeChange {
   readonly set: RecipeRow
   readonly remove?: readonly string[]
   readonly forgetImages?: readonly RecipeImage[]
-  readonly startUpload?: { readonly image: RecipeImage; readonly lapsesAt: number }
+  readonly startUpload?: { readonly image: RecipeImage; readonly lapsesAt: number; readonly nowSeconds: number }
   readonly markProcessed?: { readonly image: RecipeImage; readonly processedAt: number }
 }
 
@@ -97,7 +97,8 @@ export function applyChange(id: string, row: RecipeRow | undefined, change: Reci
     next.imageStatus = imageStatus
   }
   if (startUpload) {
-    next.uploadsInProgress = { ...numberMapOf(next.uploadsInProgress), [processedKey(startUpload.image)]: startUpload.lapsesAt }
+    const unlapsed = Object.entries(numberMapOf(next.uploadsInProgress)).filter(([, lapsesAt]) => lapsesAt > startUpload.nowSeconds)
+    next.uploadsInProgress = { ...Object.fromEntries(unlapsed), [processedKey(startUpload.image)]: startUpload.lapsesAt }
   }
   if (markProcessed) {
     const key = processedKey(markProcessed.image)

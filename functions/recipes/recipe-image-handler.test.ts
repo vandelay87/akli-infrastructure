@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import { createRecipeImageHandler } from './recipe-image-handler'
 import type { RecipeRow } from './recipe-persistence'
 import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
-import { createRecipeStore, UPLOAD_WINDOW_SECONDS, type RecipeStore } from './recipe-store'
+import { createRecipeStore, UPLOAD_URL_SECONDS, type RecipeStore } from './recipe-store'
 
 function fakeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
@@ -53,7 +53,7 @@ function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayP
 
 const uploadRequest = (body: Record<string, unknown>) => makeEvent({ body: JSON.stringify(body) })
 
-const expectedUrl = (key: string) => `memory://${key}?expiresIn=${UPLOAD_WINDOW_SECONDS}`
+const expectedUrl = (key: string) => `memory://${key}?expiresIn=${UPLOAD_URL_SECONDS}`
 
 async function requestUpload(handler: ReturnType<typeof createRecipeImageHandler>, body: Record<string, unknown>) {
   const result = await handler(uploadRequest(body))

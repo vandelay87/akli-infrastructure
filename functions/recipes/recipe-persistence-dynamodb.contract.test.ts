@@ -6,7 +6,7 @@ import {
   type GlobalSecondaryIndex,
 } from '@aws-sdk/client-dynamodb'
 import { S3Client } from '@aws-sdk/client-s3'
-import { BatchWriteCommand, DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
+import { BatchWriteCommand, DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb'
 import { createDynamoRecipePersistence, RECIPES_TABLE_SCHEMA } from './recipe-persistence-dynamodb'
 import { CONTRACT_PAGE_SIZE, describeRecipePersistenceContract } from './recipe-persistence.contract'
 
@@ -53,5 +53,8 @@ describeRecipePersistenceContract('DynamoDB', async (rows) => {
     const batch = rows.slice(start, start + 25)
     await client.send(new BatchWriteCommand({ RequestItems: { [tableName]: batch.map((Item) => ({ PutRequest: { Item } })) } }))
   }
-  return createDynamoRecipePersistence({ client, s3: new S3Client({ region: 'eu-west-2' }), tableName, bucketName: 'unused', pageSize: CONTRACT_PAGE_SIZE })
+  return {
+    ...createDynamoRecipePersistence({ client, s3: new S3Client({ region: 'eu-west-2' }), tableName, bucketName: 'unused', pageSize: CONTRACT_PAGE_SIZE }),
+    storedRow: async (id: string) => (await client.send(new GetCommand({ TableName: tableName, Key: { id }, ConsistentRead: true }))).Item,
+  }
 })
