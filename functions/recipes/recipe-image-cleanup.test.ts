@@ -11,7 +11,7 @@ const BEFORE = new Date('2026-12-19T11:59:59Z')
 const AT = new Date('2026-12-19T12:00:00Z')
 const AFTER = new Date('2026-12-19T12:00:01Z')
 
-function record(eventName: DynamoDBRecord['eventName'], slug: string | undefined = 'lamb-ragu'): DynamoDBRecord {
+function record(eventName: DynamoDBRecord['eventName'], slug: string | null = 'lamb-ragu'): DynamoDBRecord {
   return {
     eventName,
     dynamodb: {
@@ -91,6 +91,10 @@ describe('recipe image cleanup', () => {
     s3Mock.on(DeleteObjectsCommand).resolves({ Errors: [{ Key: 'recipes/lamb-ragu/object-0', Code: 'AccessDenied' }] })
 
     await expect(cleanup()(event(record('REMOVE')))).rejects.toThrow('recipes/lamb-ragu/object-0')
+  })
+
+  it('fails a removal it cannot read a slug from, so it reaches the failure queue', async () => {
+    await expect(cleanup()(event(record('REMOVE', null)))).rejects.toThrow('slug')
   })
 
   it('fails without IMAGE_BUCKET_NAME', async () => {

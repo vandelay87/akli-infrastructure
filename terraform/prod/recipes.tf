@@ -92,7 +92,6 @@ resource "aws_dynamodb_table" "recipes" {
     enabled = true
   }
 
-  # Removed rows go to the image cleanup (ADR 0004).
   stream_enabled   = true
   stream_view_type = "OLD_IMAGE"
 
@@ -354,7 +353,7 @@ module "recipes_image_cleanup" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+        Action   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator"]
         Resource = "${aws_dynamodb_table.recipes.arn}/stream/*"
       },
       {
@@ -409,7 +408,6 @@ resource "aws_lambda_event_source_mapping" "recipes_image_cleanup" {
 
   tags = local.recipes_tags
 
-  # AWS checks the role can read the stream and send to the queue on create.
   depends_on = [module.recipes_image_cleanup]
 }
 

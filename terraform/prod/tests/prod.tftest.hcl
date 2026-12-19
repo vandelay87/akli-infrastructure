@@ -1036,13 +1036,13 @@ run "removed_recipes_reach_the_image_cleanup" {
 
   assert {
     condition = {
-      source  = aws_lambda_event_source_mapping.recipes_image_cleanup.event_source_arn
-      target  = aws_lambda_event_source_mapping.recipes_image_cleanup.function_name
-      filters = [for f in one(aws_lambda_event_source_mapping.recipes_image_cleanup.filter_criteria).filter : jsondecode(f.pattern)]
+      stream   = aws_lambda_event_source_mapping.recipes_image_cleanup.event_source_arn
+      function = aws_lambda_event_source_mapping.recipes_image_cleanup.function_name
+      filters  = [for f in one(aws_lambda_event_source_mapping.recipes_image_cleanup.filter_criteria).filter : jsondecode(f.pattern)]
       } == {
-      source  = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes/stream/2026-12-19T00:00:00.000"
-      target  = "recipes-image-cleanup"
-      filters = [{ eventName = ["REMOVE"] }]
+      stream   = "arn:aws:dynamodb:eu-west-2:123456789012:table/recipes/stream/2026-12-19T00:00:00.000"
+      function = "recipes-image-cleanup"
+      filters  = [{ eventName = ["REMOVE"] }]
     }
     error_message = "The recipes stream must send REMOVE events, and only those, to the image cleanup."
   }

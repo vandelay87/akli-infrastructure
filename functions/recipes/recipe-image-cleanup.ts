@@ -30,9 +30,8 @@ export function createRecipeImageCleanup({ s3, bucketName }: RecipeImageCleanupD
     for (const record of event.Records) {
       if (record.eventName !== 'REMOVE') continue
       const { OldImage: oldImage, ApproximateCreationDateTime: removedAtSeconds } = record.dynamodb ?? {}
-      if (!oldImage) continue
-      const { slug } = unmarshall(oldImage as Record<string, AttributeValue>)
-      if (typeof slug !== 'string') continue
+      const { slug } = oldImage ? unmarshall(oldImage as Record<string, AttributeValue>) : {}
+      if (typeof slug !== 'string') throw new Error(`Stream record ${record.eventID} has no old image with a slug`)
       if (removedAtSeconds === undefined) throw new Error(`Stream record ${record.eventID} has no ApproximateCreationDateTime`)
       const removedAt = new Date(removedAtSeconds * 1000)
       for (const prefix of [processedPrefix(slug), uploadPrefix(slug)]) await removeOlderThan(prefix, removedAt)
