@@ -1,11 +1,12 @@
-import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
-import { DynamoDBDocumentClient, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
+import { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import type { S3Event } from 'aws-lambda'
 import { mockClient } from 'aws-sdk-client-mock'
+import { createImageResizer, handler } from './image-resizer'
+import type { RecipeRow } from './recipe-persistence'
+import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
+import { createRecipeStore, type RecipeStore } from './recipe-store'
 
 const s3Mock = mockClient(S3Client)
-const ddbMock = mockClient(DynamoDBDocumentClient)
 
 const mockSharp = {
   resize: jest.fn().mockReturnThis(),
@@ -14,244 +15,104 @@ const mockSharp = {
 }
 jest.mock('sharp', () => jest.fn(() => mockSharp))
 
-process.env.IMAGE_BUCKET_NAME = 'test-image-bucket'
-process.env.TABLE_NAME = 'test-recipes-table'
+const BUCKET = 'test-image-bucket'
+const NOW = new Date('2026-12-19T12:00:00Z')
+const STEP_ID = '9d904a59-e83f-43b8-9f40-fbdb3008974c'
+const COVER_UPLOAD = 'uploads/recipes/abc/cover'
 
-import { handler } from './image-resizer'
+function makeS3Event(key: string, bucket = BUCKET): S3Event {
+  return { Records: [{ s3: { bucket: { name: bucket }, object: { key } } }] } as unknown as S3Event
+}
 
-const RESOLVED_ID = 'recipe-id-resolved-by-gsi'
-
-function makeS3Event(key: string, bucket = 'test-image-bucket'): S3Event {
+function recipeRow(overrides: Record<string, unknown> = {}): RecipeRow {
   return {
-    Records: [
-      {
-        eventVersion: '2.1',
-        eventSource: 'aws:s3',
-        awsRegion: 'eu-west-2',
-        eventTime: '2026-04-09T00:00:00.000Z',
-        eventName: 'ObjectCreated:Put',
-        userIdentity: { principalId: 'test' },
-        requestParameters: { sourceIPAddress: '127.0.0.1' },
-        responseElements: {
-          'x-amz-request-id': 'test',
-          'x-amz-id-2': 'test',
-        },
-        s3: {
-          s3SchemaVersion: '1.0',
-          configurationId: 'test',
-          bucket: {
-            name: bucket,
-            ownerIdentity: { principalId: 'test' },
-            arn: `arn:aws:s3:::${bucket}`,
-          },
-          object: {
-            key,
-            size: 1024,
-            eTag: 'test-etag',
-            sequencer: '001',
-          },
-        },
-      },
-    ],
+    id: 'recipe-1',
+    slug: 'abc',
+    status: 'published',
+    imageStatus: {},
+    coverImage: { alt: 'cover' },
+    steps: [{ stepId: STEP_ID, text: 'Step.', image: { alt: 'step' } }],
+    ...overrides,
   }
 }
 
-describe('image-resizer handler', () => {
+function setup(...rows: RecipeRow[]) {
+  const store = createRecipeStore({ persistence: createInMemoryRecipePersistence(rows), clock: () => NOW })
+  return { store, resize: createImageResizer({ store, s3: new S3Client({}), bucketName: BUCKET }) }
+}
+
+const putKeys = () => s3Mock.commandCalls(PutObjectCommand).map((call) => call.args[0].input.Key).sort()
+const deletedSources = () => s3Mock.commandCalls(DeleteObjectCommand).map((call) => call.args[0].input)
+const deletedVariants = () =>
+  s3Mock.commandCalls(DeleteObjectsCommand).flatMap((call) => {
+    expect(call.args[0].input.Bucket).toBe(BUCKET)
+    return call.args[0].input.Delete?.Objects?.map((object) => object.Key) ?? []
+  })
+
+async function processedAtOf(store: RecipeStore) {
+  const result = await store.getById('recipe-1')
+  if (result.outcome !== 'ok') throw new Error('recipe missing')
+  return { cover: result.recipe.coverImage?.processedAt, step: result.recipe.steps?.[0].image?.processedAt }
+}
+
+describe('image resizer', () => {
   beforeEach(() => {
     s3Mock.reset()
-    ddbMock.reset()
     jest.clearAllMocks()
-
-    s3Mock.on(GetObjectCommand).resolves({
-      Body: {
-        transformToByteArray: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
-      } as never,
-    })
+    s3Mock.on(GetObjectCommand).resolves({ Body: { transformToByteArray: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3])) } as never })
     s3Mock.on(PutObjectCommand).resolves({})
     s3Mock.on(DeleteObjectCommand).resolves({})
-    ddbMock.on(QueryCommand).resolves({ Items: [{ id: RESOLVED_ID }] })
-    ddbMock.on(UpdateCommand).resolves({})
+    s3Mock.on(DeleteObjectsCommand).resolves({})
   })
 
-  it('generates three WebP variants with correct dimensions and quality', async () => {
-    await handler(makeS3Event('uploads/recipes/abc/cover'))
+  it('writes three WebP variants at the right widths and qualities', async () => {
+    await setup(recipeRow()).resize(makeS3Event(COVER_UPLOAD))
 
-    // sharp should be called with the downloaded image buffer
-    const sharp = jest.requireMock('sharp') as jest.Mock
-    expect(sharp).toHaveBeenCalledTimes(3)
-
-    // Verify resize dimensions: 400 (thumb), 800 (medium), 1200 (full)
-    expect(mockSharp.resize).toHaveBeenCalledWith(400)
-    expect(mockSharp.resize).toHaveBeenCalledWith(800)
-    expect(mockSharp.resize).toHaveBeenCalledWith(1200)
-
-    // Verify WebP quality: 80 (thumb), 85 (medium), 90 (full)
-    expect(mockSharp.webp).toHaveBeenCalledWith({ quality: 80 })
-    expect(mockSharp.webp).toHaveBeenCalledWith({ quality: 85 })
-    expect(mockSharp.webp).toHaveBeenCalledWith({ quality: 90 })
-  })
-
-  it('uploads variants to recipes/ prefix with correct keys', async () => {
-    await handler(makeS3Event('uploads/recipes/abc/cover'))
-
-    const putCalls = s3Mock.commandCalls(PutObjectCommand)
-    expect(putCalls).toHaveLength(3)
-
-    const putKeys = putCalls.map((call) => call.args[0].input.Key).sort()
-    expect(putKeys).toEqual([
-      'recipes/abc/cover-full.webp',
-      'recipes/abc/cover-medium.webp',
-      'recipes/abc/cover-thumb.webp',
-    ])
-
-    // All uploads go to the correct bucket
-    for (const call of putCalls) {
-      expect(call.args[0].input.Bucket).toBe('test-image-bucket')
+    expect(putKeys()).toEqual(['recipes/abc/cover-full.webp', 'recipes/abc/cover-medium.webp', 'recipes/abc/cover-thumb.webp'])
+    for (const call of s3Mock.commandCalls(PutObjectCommand)) {
+      expect(call.args[0].input).toEqual(expect.objectContaining({ Bucket: BUCKET, ContentType: 'image/webp' }))
+    }
+    for (const [width, quality] of [
+      [400, 80],
+      [800, 85],
+      [1200, 90],
+    ]) {
+      expect(mockSharp.resize).toHaveBeenCalledWith(width)
+      expect(mockSharp.webp).toHaveBeenCalledWith({ quality })
     }
   })
 
-  it('deletes the original after successful resize', async () => {
-    await handler(makeS3Event('uploads/recipes/abc/cover'))
+  it('marks a cover image processed, then deletes the upload', async () => {
+    const { store, resize } = setup(recipeRow())
 
-    const deleteCalls = s3Mock.commandCalls(DeleteObjectCommand)
-    expect(deleteCalls).toHaveLength(1)
-    expect(deleteCalls[0].args[0].input).toEqual({
-      Bucket: 'test-image-bucket',
-      Key: 'uploads/recipes/abc/cover',
-    })
+    await resize(makeS3Event(COVER_UPLOAD))
+
+    expect(await processedAtOf(store)).toEqual({ cover: NOW.getTime(), step: undefined })
+    expect(deletedSources()).toEqual([{ Bucket: BUCKET, Key: COVER_UPLOAD }])
+    expect(deletedVariants()).toEqual([])
   })
 
-  it('sets WebP content type on uploaded variants', async () => {
-    await handler(makeS3Event('uploads/recipes/abc/cover'))
+  it('marks a step image processed', async () => {
+    const { store, resize } = setup(recipeRow())
 
-    const putCalls = s3Mock.commandCalls(PutObjectCommand)
-    expect(putCalls).toHaveLength(3)
+    await resize(makeS3Event(`uploads/recipes/abc/step-${STEP_ID}`))
 
-    for (const call of putCalls) {
-      expect(call.args[0].input.ContentType).toBe('image/webp')
-    }
+    expect(await processedAtOf(store)).toEqual({ cover: undefined, step: NOW.getTime() })
+    expect(putKeys()).toContain(`recipes/abc/step-${STEP_ID}-full.webp`)
   })
 
-  it('throws a clear error when TABLE_NAME env var is unset', async () => {
-    const saved = process.env.TABLE_NAME
-    delete process.env.TABLE_NAME
-    try {
-      await expect(handler(makeS3Event('uploads/recipes/abc/cover'))).rejects.toThrow(/TABLE_NAME/)
-    } finally {
-      process.env.TABLE_NAME = saved
-    }
-  })
+  it.each<[string, RecipeRow[]]>([
+    ['no recipe holds the slug', []],
+    ['only an expired Draft holds the slug', [recipeRow({ status: 'draft', ttl: NOW.getTime() / 1000 - 1 })]],
+  ])('when %s, logs the skip, deletes the variants it wrote and deletes the upload', async (_, rows) => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined)
 
-  it('queries the slug-index GSI to resolve the parsed slug to a recipe id', async () => {
-    await handler(makeS3Event('uploads/recipes/beans-on-toast/cover'))
+    await expect(setup(...rows).resize(makeS3Event(COVER_UPLOAD))).resolves.toBeUndefined()
 
-    const queryCalls = ddbMock.commandCalls(QueryCommand)
-    expect(queryCalls).toHaveLength(1)
-
-    const input = queryCalls[0].args[0].input
-    expect(input.TableName).toBe('test-recipes-table')
-    expect(input.IndexName).toBe('slug-index')
-    expect(input.KeyConditionExpression).toBe('slug = :slug')
-    expect(input.ExpressionAttributeValues).toEqual({ ':slug': 'beans-on-toast' })
-  })
-
-  it('writes back imageStatus to DynamoDB after variant PUTs for a cover image, keyed by the GSI-resolved id', async () => {
-    const before = Date.now()
-    await handler(makeS3Event('uploads/recipes/abc/cover'))
-    const after = Date.now()
-
-    const updateCalls = ddbMock.commandCalls(UpdateCommand)
-    expect(updateCalls).toHaveLength(1)
-
-    const input = updateCalls[0].args[0].input
-    expect(input.TableName).toBe('test-recipes-table')
-    // The path segment 'abc' is the slug; the id used in the Key comes from the GSI lookup.
-    expect(input.Key).toEqual({ id: RESOLVED_ID })
-    expect(input.UpdateExpression).toBe('SET imageStatus.#k = :ts')
-    expect(input.ConditionExpression).toBe('attribute_exists(id)')
-    expect(input.ExpressionAttributeNames).toEqual({ '#k': 'recipes/abc/cover' })
-
-    const ts = input.ExpressionAttributeValues?.[':ts']
-    expect(typeof ts).toBe('number')
-    expect(Number.isFinite(ts)).toBe(true)
-    expect(ts).toBeGreaterThanOrEqual(before)
-    expect(ts).toBeLessThanOrEqual(after)
-  })
-
-  it('writes back imageStatus to DynamoDB for a step image key, keyed by the GSI-resolved id', async () => {
-    await handler(makeS3Event('uploads/recipes/abc/step-9d904a59-e83f-43b8-9f40-fbdb3008974c'))
-
-    const updateCalls = ddbMock.commandCalls(UpdateCommand)
-    expect(updateCalls).toHaveLength(1)
-
-    const input = updateCalls[0].args[0].input
-    expect(input.Key).toEqual({ id: RESOLVED_ID })
-    expect(input.ExpressionAttributeNames).toEqual({
-      '#k': 'recipes/abc/step-9d904a59-e83f-43b8-9f40-fbdb3008974c',
-    })
-  })
-
-  it('logs recipe_not_found and skips the DDB write when the GSI returns no items; variant PUTs and source delete still ran', async () => {
-    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {})
-    ddbMock.on(QueryCommand).resolves({ Items: [] })
-
-    await expect(handler(makeS3Event('uploads/recipes/missing-slug/cover'))).resolves.toBeUndefined()
-
-    // Variant PUTs still ran.
-    expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(3)
-
-    // Source delete still ran.
-    const deleteCalls = s3Mock.commandCalls(DeleteObjectCommand)
-    expect(deleteCalls).toHaveLength(1)
-    expect(deleteCalls[0].args[0].input).toEqual({
-      Bucket: 'test-image-bucket',
-      Key: 'uploads/recipes/missing-slug/cover',
-    })
-
-    // No UpdateCommand was issued.
-    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-
-    // Structured info log emitted with the expected reason and key.
-    expect(infoSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'resizer.writeback.skipped',
-        reason: 'recipe_not_found',
-        key: 'uploads/recipes/missing-slug/cover',
-      }),
-    )
-
-    infoSpy.mockRestore()
-  })
-
-  it('swallows ConditionalCheckFailedException (recipe_deleted skip) and still deletes the source after the skip', async () => {
-    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {})
-
-    const condFailed = new ConditionalCheckFailedException({
-      $metadata: {},
-      message: 'The conditional request failed',
-    })
-    ddbMock.on(UpdateCommand).rejects(condFailed)
-
-    await expect(handler(makeS3Event('uploads/recipes/abc/cover'))).resolves.toBeUndefined()
-
-    // recipe_deleted is a deliberate, logged skip, so the source-delete still fires
-    // (now at the end of the flow, after the swallowed UpdateCommand).
-    const deleteCalls = s3Mock.commandCalls(DeleteObjectCommand)
-    expect(deleteCalls).toHaveLength(1)
-    expect(deleteCalls[0].args[0].input).toEqual({
-      Bucket: 'test-image-bucket',
-      Key: 'uploads/recipes/abc/cover',
-    })
-
-    // Structured info log is emitted.
-    expect(infoSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'resizer.writeback.skipped',
-        reason: 'recipe_deleted',
-      }),
-    )
-
-    infoSpy.mockRestore()
+    expect(info).toHaveBeenCalledWith({ event: 'resizer.writeback.skipped', reason: 'recipe_not_found', key: COVER_UPLOAD })
+    expect(deletedVariants().sort()).toEqual(['recipes/abc/cover-full.webp', 'recipes/abc/cover-medium.webp', 'recipes/abc/cover-thumb.webp'])
+    expect(deletedSources()).toEqual([{ Bucket: BUCKET, Key: COVER_UPLOAD }])
+    info.mockRestore()
   })
 
   it.each([
@@ -259,100 +120,58 @@ describe('image-resizer handler', () => {
     ['an unknown slot', 'uploads/recipes/abc/junk'],
     ['a step with an invalid ID', 'uploads/recipes/abc/step-2'],
     ['a prefix other than uploads/recipes/', 'uploads/not-recipes/x'],
-  ])('skips a key with %s: no variants, no recipe lookup, logged, source deleted', async (_, key) => {
-    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {})
+  ])('skips a key with %s: no variants, logged, upload deleted', async (_, key) => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined)
+    const { store, resize } = setup(recipeRow())
 
-    await expect(handler(makeS3Event(key))).resolves.toBeUndefined()
+    await expect(resize(makeS3Event(key))).resolves.toBeUndefined()
 
     expect(jest.requireMock('sharp')).not.toHaveBeenCalled()
     expect(s3Mock.commandCalls(GetObjectCommand)).toHaveLength(0)
-    expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(0)
-    expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(0)
-    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-
-    const deleteCalls = s3Mock.commandCalls(DeleteObjectCommand)
-    expect(deleteCalls).toHaveLength(1)
-    expect(deleteCalls[0].args[0].input).toEqual({ Bucket: 'test-image-bucket', Key: key })
-
-    expect(infoSpy).toHaveBeenCalledWith({
-      event: 'resizer.writeback.skipped',
-      reason: 'unrecognised_key_shape',
-      key,
-    })
-
-    infoSpy.mockRestore()
+    expect(putKeys()).toEqual([])
+    expect(await processedAtOf(store)).toEqual({ cover: undefined, step: undefined })
+    expect(deletedSources()).toEqual([{ Bucket: BUCKET, Key: key }])
+    expect(info).toHaveBeenCalledWith({ event: 'resizer.writeback.skipped', reason: 'unrecognised_key_shape', key })
+    info.mockRestore()
   })
 
-  it('rethrows non-conditional DDB errors and leaves the source in place for retry', async () => {
-    ddbMock.on(UpdateCommand).rejects(new Error('boom'))
+  it('rethrows a store failure after writing the variants, keeping the upload for the retry', async () => {
+    const { store } = setup(recipeRow())
+    const failing: RecipeStore = { ...store, markImageProcessed: () => Promise.reject(new Error('throttled')) }
 
-    await expect(handler(makeS3Event('uploads/recipes/abc/cover'))).rejects.toThrow('boom')
+    await expect(createImageResizer({ store: failing, s3: new S3Client({}), bucketName: BUCKET })(makeS3Event(COVER_UPLOAD))).rejects.toThrow('throttled')
 
-    // Durability: a transient (non-conditional) writeback failure must NOT delete
-    // the source, so the Lambda retry can regenerate the variants and stamp
-    // imageStatus instead of hitting a 404 on the already-deleted source.
-    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0)
+    expect(putKeys()).toHaveLength(3)
+    expect(deletedSources()).toEqual([])
   })
 
-  it('rethrows a transient GSI-lookup failure and leaves the source in place for retry', async () => {
-    ddbMock.on(QueryCommand).rejects(new Error('throttled'))
+  it('a retry after a failure stamps the image and deletes the upload', async () => {
+    const { store } = setup(recipeRow())
+    let calls = 0
+    const flaky: RecipeStore = {
+      ...store,
+      markImageProcessed: (image) => (++calls === 1 ? Promise.reject(new Error('throttled')) : store.markImageProcessed(image)),
+    }
+    const resize = createImageResizer({ store: flaky, s3: new S3Client({}), bucketName: BUCKET })
 
-    await expect(handler(makeS3Event('uploads/recipes/abc/cover'))).rejects.toThrow('throttled')
+    await expect(resize(makeS3Event(COVER_UPLOAD))).rejects.toThrow()
+    await resize(makeS3Event(COVER_UPLOAD))
 
-    // The lookup failed before the writeback; the source must survive the retry.
-    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
-    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0)
+    expect(await processedAtOf(store)).toEqual({ cover: NOW.getTime(), step: undefined })
+    expect(deletedSources()).toEqual([{ Bucket: BUCKET, Key: COVER_UPLOAD }])
   })
+})
 
-  it('does NOT delete the source when the UpdateCommand throws a transient error (writeback precedes delete)', async () => {
-    // Sequencing probe: the source-delete now fires LAST, after the writeback. So a
-    // generic (non-conditional) UpdateCommand rejection must prevent the source-delete
-    // from firing at all — the source survives for the Lambda retry.
-    ddbMock.on(UpdateCommand).rejects(new Error('sequencing-probe'))
-
-    await expect(handler(makeS3Event('uploads/recipes/abc/cover'))).rejects.toThrow(
-      'sequencing-probe',
-    )
-
-    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(1)
-    // Source-delete did NOT fire — it sits after the writeback that threw.
-    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0)
-  })
-
-  it('orders the resizer flow as: write variants -> query GSI -> update DDB -> delete source', async () => {
-    // Track call order across both mocks via a shared sequence counter using jest.spyOn
-    // on the underlying send methods. aws-sdk-client-mock exposes per-mock call lists but
-    // not a cross-mock chronological one, so we tag calls as they happen.
-    const sequence: string[] = []
-
-    s3Mock.on(PutObjectCommand).callsFake(async () => {
-      sequence.push('s3:put')
-      return {}
-    })
-    s3Mock.on(DeleteObjectCommand).callsFake(async () => {
-      sequence.push('s3:delete')
-      return {}
-    })
-    ddbMock.on(QueryCommand).callsFake(async () => {
-      sequence.push('ddb:query')
-      return { Items: [{ id: RESOLVED_ID }] }
-    })
-    ddbMock.on(UpdateCommand).callsFake(async () => {
-      sequence.push('ddb:update')
-      return {}
-    })
-
-    await handler(makeS3Event('uploads/recipes/abc/cover'))
-
-    // Three variant PUTs first (in any order amongst themselves — they fire concurrently),
-    // then the GSI query, then the writeback, and the source delete fires LAST.
-    expect(sequence.filter((step) => step === 's3:put')).toHaveLength(3)
-    const tail = sequence.filter((step) => step !== 's3:put')
-    expect(tail).toEqual(['ddb:query', 'ddb:update', 's3:delete'])
-
-    // And every PUT preceded the source delete.
-    const lastPutIndex = sequence.lastIndexOf('s3:put')
-    const deleteIndex = sequence.indexOf('s3:delete')
-    expect(lastPutIndex).toBeLessThan(deleteIndex)
+describe('image resizer entry point', () => {
+  it.each(['TABLE_NAME', 'IMAGE_BUCKET_NAME'])('throws a clear error when %s is unset', async (name) => {
+    process.env.TABLE_NAME = 'recipes'
+    process.env.IMAGE_BUCKET_NAME = BUCKET
+    delete process.env[name]
+    try {
+      await expect(handler(makeS3Event(COVER_UPLOAD))).rejects.toThrow(name)
+    } finally {
+      delete process.env.TABLE_NAME
+      delete process.env.IMAGE_BUCKET_NAME
+    }
   })
 })

@@ -181,12 +181,13 @@ describe('PATCH /recipes/{id}', () => {
     expect(await stored(persistence)).toEqual(expect.objectContaining({ ...saved, status: 'draft' }))
   })
 
-  it('returns the recipe with processedAt composed and without imageStatus', async () => {
-    const { body, raw } = await setup(recipeWithImages()).patch({ title: 'Changed' })
+  it('returns the recipe with processedAt composed and without imageStatus or uploads in progress', async () => {
+    const { body, raw } = await setup(recipeWithImages({ uploadsInProgress: { [coverKey]: NOW_SECONDS + 60 } })).patch({ title: 'Changed' })
 
     expect(body.coverImage).toEqual({ alt: 'A bowl of lamb ragu', processedAt: 100 })
     expect(body.steps[0].image).toEqual({ alt: 'seared lamb', processedAt: 200 })
     expect(raw).not.toContain('imageStatus')
+    expect(raw).not.toMatch(/upload/i)
   })
 
   it('leaves imageStatus and other fields that are not editable unchanged', async () => {
@@ -327,6 +328,7 @@ describe('Recipe read routes', () => {
             [`recipes/slow-cooked-lamb-ragu/step-${stepId1}`]: 1_745_000_000_002,
             'recipes/recipe-uuid-1/cover': 9,
           },
+          uploadsInProgress: { [`recipes/slow-cooked-lamb-ragu/step-${stepId2}`]: 4_000_000_000 },
         }),
       )
 
@@ -375,7 +377,7 @@ describe('Recipe read routes', () => {
   describe('GET /me/recipes', () => {
     it("returns the caller's live recipes, full and newest first", async () => {
       const routes = handlerWith(
-        publishedRecipeItem({ id: 'older', createdAt: '2026-01-01T00:00:00Z' }),
+        publishedRecipeItem({ id: 'older', createdAt: '2026-01-01T00:00:00Z', uploadsInProgress: { 'recipes/slow-cooked-lamb-ragu/cover': 4_000_000_000 } }),
         liveDraft({ id: 'newer', createdAt: '2026-02-01T00:00:00Z' }),
         expiredDraft({ id: 'expired', createdAt: '2026-03-01T00:00:00Z' }),
         publishedRecipeItem({ id: 'someone-else', authorId: 'other-user-id' }),
@@ -387,6 +389,8 @@ describe('Recipe read routes', () => {
       expect(body.map((recipe: { id: string }) => recipe.id)).toEqual(['newer', 'older'])
       expect(body[1]).toEqual(expect.objectContaining({ intro: 'A rich, hearty ragu.', tags: ['Italian', 'Slow Cook'] }))
       expect(body[1]).not.toHaveProperty('imageStatus')
+      expect(body[1]).not.toHaveProperty('uploadsLapseAt')
+      expect(body[1]).not.toHaveProperty('uploadsInProgress')
     })
 
     it('returns 401 without a token', async () => {

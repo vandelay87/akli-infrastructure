@@ -1,4 +1,4 @@
-import { coverImageOf } from './recipe-image'
+import { coverImageOf, stepImageOf } from './recipe-image'
 import type { Precondition, RecipePersistence, RecipeRow } from './recipe-persistence'
 
 export const CONTRACT_PAGE_SIZE = 2
@@ -8,6 +8,7 @@ export type PersistenceSetup = (rows: readonly RecipeRow[]) => Promise<RecipePer
 const PAST_TTL = 1_000_000
 const NOW_SECONDS = 2_000_000
 const FUTURE_TTL = 3_000_000
+const stepId = 'a0000000-0000-4000-8000-000000000001'
 const live = { kind: 'live', nowSeconds: NOW_SECONDS } as const
 const expiredDraft = { kind: 'expired_draft', nowSeconds: NOW_SECONDS } as const
 
@@ -121,7 +122,6 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
       })
 
       describe('forgetting images', () => {
-        const stepId = 'a0000000-0000-4000-8000-000000000001'
         const stepKey = `recipes/slug-1/step-${stepId}`
         const cover = coverImageOf('slug-1')
 
@@ -158,6 +158,76 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
         })
       })
 
+      describe('at a slug', () => {
+        const atSlug = { kind: 'at_slug', nowSeconds: NOW_SECONDS, slug: 'slug-1' } as const
+
+        it('commits to a live row still at the slug, whatever its images', async () => {
+          const persistence = await setup([row('1', { imageStatus: { 'recipes/slug-1/cover': 100 } })])
+
+          expect(await persistence.commit('1', { set: { title: 'Changed' } }, atSlug)).toEqual(expect.objectContaining({ committed: true }))
+        })
+
+        it.each<[string, RecipeRow[]]>([
+          ['a different slug', [row('1', { slug: 'moved' })]],
+          ['an expired Draft', [row('1', { status: 'draft', ttl: PAST_TTL })]],
+          ['a missing row', []],
+        ])('refuses a row with %s', async (_, rows) => {
+          const persistence = await setup(rows)
+
+          expect(await persistence.commit('1', { set: { title: 'Changed' } }, atSlug)).toEqual({ committed: false, reason: 'precondition_failed' })
+        })
+      })
+
+      describe('uploads', () => {
+        const cover = coverImageOf('slug-1')
+        const step = stepImageOf('slug-1', stepId)
+        const unlocked = { kind: 'slug_unlocked', nowSeconds: NOW_SECONDS, slug: 'slug-1' } as const
+
+        it.each<[string, RecipeRow]>([
+          ['a row with no upload maps', row('1')],
+          ['a row with empty upload maps', row('1', { imageStatus: {}, uploadsInProgress: {} })],
+        ])('records an upload in progress on %s, holding the Slug Lock', async (_, seeded) => {
+          const persistence = await setup([seeded])
+
+          await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL } }, live)
+
+          expect(await persistence.getById('1')).toEqual(expect.objectContaining({ uploadsLapseAt: FUTURE_TTL }))
+          expect(await persistence.commit('1', { set: { slug: 'renamed' } }, unlocked)).toEqual({ committed: false, reason: 'slug_locked' })
+        })
+
+        it('stamps a processed image and releases only its upload', async () => {
+          const persistence = await setup([
+            row('1', {
+              coverImage: { alt: 'cover' },
+              uploadsInProgress: { 'recipes/slug-1/cover': FUTURE_TTL, [`recipes/slug-1/step-${stepId}`]: PAST_TTL },
+            }),
+          ])
+
+          const result = await persistence.commit('1', { set: {}, stampImage: { image: cover, processedAt: 1234 } }, live)
+
+          expect(result).toEqual(expect.objectContaining({ committed: true, recipe: expect.objectContaining({ coverImage: { alt: 'cover', processedAt: 1234 }, uploadsLapseAt: PAST_TTL }) }))
+          expect(await persistence.getById('1')).toEqual(expect.objectContaining({ coverImage: { alt: 'cover', processedAt: 1234 }, uploadsLapseAt: PAST_TTL }))
+        })
+
+        it('stamps an image on a row with no upload maps', async () => {
+          const persistence = await setup([row('1', { steps: [{ stepId, image: { alt: 'step' } }] })])
+
+          await persistence.commit('1', { set: {}, stampImage: { image: step, processedAt: 1234 } }, live)
+
+          expect(await persistence.getById('1')).toEqual(expect.objectContaining({ steps: [{ stepId, image: { alt: 'step', processedAt: 1234 } }] }))
+        })
+
+        it('records no upload on a missing row', async () => {
+          const persistence = await setup([])
+
+          expect(await persistence.commit('1', { set: {}, startUpload: { image: cover, lapsesAt: FUTURE_TTL } }, live)).toEqual({
+            committed: false,
+            reason: 'precondition_failed',
+          })
+          expect(await persistence.getById('1')).toBeUndefined()
+        })
+      })
+
       describe('under the Slug Lock', () => {
         const unlocked = { kind: 'slug_unlocked', nowSeconds: NOW_SECONDS, slug: 'slug-1' } as const
         const processed = { 'recipes/slug-1/cover': 100 }
@@ -174,7 +244,27 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
           expect((await persistence.getById('1'))?.slug).toBe('renamed')
         })
 
+        it.each<[string, RecipeRow]>([
+          ['an upload whose time has run out', row('1', { imageStatus: {}, uploadsInProgress: { 'recipes/slug-1/cover': NOW_SECONDS } })],
+          [
+            'several uploads whose time has run out',
+            row('1', { uploadsInProgress: { 'recipes/slug-1/cover': PAST_TTL, [`recipes/slug-1/step-${stepId}`]: NOW_SECONDS - 1 } }),
+          ],
+        ])('changes the slug of a row with %s', async (_, seeded) => {
+          const persistence = await setup([seeded])
+
+          expect(await persistence.commit('1', { set: { slug: 'renamed' } }, unlocked)).toEqual(
+            expect.objectContaining({ committed: true, recipe: expect.objectContaining({ slug: 'renamed' }) }),
+          )
+        })
+
         it.each<[string, RecipeRow[], string]>([
+          ['an upload in progress', [row('1', { uploadsInProgress: { 'recipes/slug-1/cover': FUTURE_TTL } })], 'slug_locked'],
+          [
+            'one upload in progress among lapsed ones',
+            [row('1', { uploadsInProgress: { 'recipes/slug-1/cover': PAST_TTL, [`recipes/slug-1/step-${stepId}`]: FUTURE_TTL } })],
+            'slug_locked',
+          ],
           ['a processed image', [row('1', { imageStatus: processed })], 'slug_locked'],
           ['a processed image and a different slug', [row('1', { slug: 'moved', imageStatus: processed })], 'slug_locked'],
           ['a different slug', [row('1', { slug: 'moved' })], 'precondition_failed'],

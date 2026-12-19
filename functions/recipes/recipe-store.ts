@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { coverImageOf, isValidSlug, isValidStepId, stepImageOf, type RecipeImage } from './recipe-image'
+import { coverImageOf, isValidSlug, isValidStepId, stepImageOf, type RecipeImage, type Slot } from './recipe-image'
 import type { Precondition, Recipe, RecipePersistence, RecipeRow, RecipeStep } from './recipe-persistence'
 
 export type Clock = () => Date
@@ -35,6 +35,12 @@ export type PatchOutcome =
   | { readonly outcome: 'conflict' }
   | { readonly outcome: 'invalid_field'; readonly code: InvalidFieldCode; readonly field: string }
 
+export type UploadOutcome =
+  | { readonly outcome: 'ok'; readonly uploadUrl: string }
+  | { readonly outcome: 'not_found' }
+  | { readonly outcome: 'step_not_found' }
+  | { readonly outcome: 'conflict' }
+
 export interface TagCount {
   readonly tag: string
   readonly count: number
@@ -52,6 +58,8 @@ export interface RecipeStore {
   publish(id: string): Promise<PublishOutcome>
   unpublish(id: string): Promise<ReadOutcome>
   delete(id: string): Promise<DeleteOutcome>
+  startImageUpload(id: string, slot: Slot): Promise<UploadOutcome>
+  markImageProcessed(image: RecipeImage): Promise<{ readonly outcome: 'ok' | 'not_found' }>
 }
 
 export interface RecipeStoreDeps {
@@ -62,6 +70,8 @@ export interface RecipeStoreDeps {
 const NOT_FOUND: ReadOutcome = { outcome: 'not_found' }
 
 export const DRAFT_EXPIRY_SECONDS = 30 * 24 * 60 * 60
+
+export const UPLOAD_WINDOW_SECONDS = 15 * 60
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -113,6 +123,8 @@ function editsFrom(body: Readonly<Record<string, unknown>>): { edits: Record<str
 
 const referencesProcessedImage = (recipe: Recipe): boolean =>
   recipe.coverImage?.processedAt !== undefined || (recipe.steps ?? []).some((step) => step.image?.processedAt !== undefined)
+
+const isUploading = (recipe: Recipe, nowSeconds: number): boolean => recipe.uploadsLapseAt !== undefined && recipe.uploadsLapseAt > nowSeconds
 
 function droppedImages(before: Recipe, edits: Readonly<Record<string, unknown>>): RecipeImage[] {
   const { slug } = before
@@ -240,7 +252,7 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       const slugChange = typeof slug === 'string' && slug !== recipe.slug ? slug : undefined
       if (slugChange !== undefined) {
         if (!isValidSlug(slugChange)) return { outcome: 'invalid_field', code: 'invalid_slug', field: 'slug' }
-        if (referencesProcessedImage(recipe)) return { outcome: 'slug_locked' }
+        if (referencesProcessedImage(recipe) || isUploading(recipe, nowSeconds())) return { outcome: 'slug_locked' }
         if (!(await claimSlug(slugChange))) return { outcome: 'slug_taken' }
       }
 
@@ -296,6 +308,33 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       if (!(await persistence.deleteRow(id, { kind: 'live', nowSeconds: nowSeconds() }))) return NOT_FOUND
       if (current.recipe.slug) await persistence.removeImagesOf(current.recipe.slug)
       return { outcome: 'ok' }
+    },
+
+    async startImageUpload(id, slot) {
+      const current = found(await persistence.getById(id))
+      if (current.outcome === 'not_found' || current.recipe.slug === undefined) return { outcome: 'not_found' }
+      const { slug, steps = [] } = current.recipe
+      if (slot.kind === 'step' && !steps.some((step) => step.stepId === slot.stepId)) return { outcome: 'step_not_found' }
+
+      const image = { slug, slot }
+      const result = await persistence.commit(
+        id,
+        { set: {}, startUpload: { image, lapsesAt: Math.floor(nowSeconds()) + UPLOAD_WINDOW_SECONDS } },
+        { kind: 'at_slug', nowSeconds: nowSeconds(), slug },
+      )
+      if (!result.committed) return { outcome: 'conflict' }
+      return { outcome: 'ok', uploadUrl: await persistence.presignUpload(image, UPLOAD_WINDOW_SECONDS) }
+    },
+
+    async markImageProcessed(image) {
+      const holder = (await persistence.findBySlug(image.slug)).find(isLive)
+      if (!holder) return NOT_FOUND
+      const result = await persistence.commit(
+        holder.id,
+        { set: {}, stampImage: { image, processedAt: clock().getTime() } },
+        { kind: 'at_slug', nowSeconds: nowSeconds(), slug: image.slug },
+      )
+      return result.committed ? { outcome: 'ok' } : NOT_FOUND
     },
   }
 }

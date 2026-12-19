@@ -1,5 +1,5 @@
 import type { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { DeleteObjectsCommand, ListObjectsV2Command, type S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3'
 import {
   DeleteCommand,
   GetCommand,
@@ -8,8 +8,9 @@ import {
   type DynamoDBDocumentClient,
   type QueryCommandInput,
 } from '@aws-sdk/lib-dynamodb'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
-import { processedKey, processedPrefix, uploadPrefix, variantKeys } from './recipe-image'
+import { processedKey, processedPrefix, uploadKey, uploadPrefix, variantKeys } from './recipe-image'
 import {
   applyChange,
   commitFailure,
@@ -45,13 +46,27 @@ interface Condition {
   readonly ExpressionAttributeValues?: Record<string, unknown>
 }
 
-function conditionFor(precondition: Precondition): Condition {
+const LIVE = 'attribute_exists(#cId) AND (attribute_not_exists(#cTtl) OR #cTtl > :cNow)'
+const AT_SLUG = `${LIVE} AND #cSlug = :cSlug`
+
+function uploadsLapsed(uploadKeys: readonly string[]): Pick<Condition, 'ConditionExpression' | 'ExpressionAttributeNames'> & { ExpressionAttributeValues: Record<string, unknown> } {
+  if (uploadKeys.length === 0) {
+    return { ConditionExpression: '(attribute_not_exists(#cUploads) OR size(#cUploads) = :cZero)', ExpressionAttributeNames: { '#cUploads': 'uploadsInProgress' }, ExpressionAttributeValues: {} }
+  }
+  return {
+    ConditionExpression: ['size(#cUploads) = :cUploadCount', ...uploadKeys.map((_, index) => `#cUploads.#cU${index} <= :cNow`)].join(' AND '),
+    ExpressionAttributeNames: { '#cUploads': 'uploadsInProgress', ...Object.fromEntries(uploadKeys.map((key, index) => [`#cU${index}`, key])) },
+    ExpressionAttributeValues: { ':cUploadCount': uploadKeys.length },
+  }
+}
+
+function conditionFor(precondition: Precondition, uploadKeys: readonly string[] = []): Condition {
   switch (precondition.kind) {
     case 'absent':
       return { ConditionExpression: 'attribute_not_exists(#cId)', ExpressionAttributeNames: { '#cId': 'id' } }
     case 'live':
       return {
-        ConditionExpression: 'attribute_exists(#cId) AND (attribute_not_exists(#cTtl) OR #cTtl > :cNow)',
+        ConditionExpression: LIVE,
         ExpressionAttributeNames: { '#cId': 'id', '#cTtl': 'ttl' },
         ExpressionAttributeValues: { ':cNow': precondition.nowSeconds },
       }
@@ -61,13 +76,20 @@ function conditionFor(precondition: Precondition): Condition {
         ExpressionAttributeNames: { '#cStatus': 'status', '#cTtl': 'ttl' },
         ExpressionAttributeValues: { ':cDraft': 'draft', ':cNow': precondition.nowSeconds },
       }
-    case 'slug_unlocked':
+    case 'at_slug':
       return {
-        ConditionExpression:
-          'attribute_exists(#cId) AND (attribute_not_exists(#cTtl) OR #cTtl > :cNow) AND #cSlug = :cSlug AND (attribute_not_exists(#cImageStatus) OR size(#cImageStatus) = :cZero)',
-        ExpressionAttributeNames: { '#cId': 'id', '#cTtl': 'ttl', '#cSlug': 'slug', '#cImageStatus': 'imageStatus' },
-        ExpressionAttributeValues: { ':cNow': precondition.nowSeconds, ':cSlug': precondition.slug, ':cZero': 0 },
+        ConditionExpression: AT_SLUG,
+        ExpressionAttributeNames: { '#cId': 'id', '#cTtl': 'ttl', '#cSlug': 'slug' },
+        ExpressionAttributeValues: { ':cNow': precondition.nowSeconds, ':cSlug': precondition.slug },
       }
+    case 'slug_unlocked': {
+      const uploads = uploadsLapsed(uploadKeys)
+      return {
+        ConditionExpression: `${AT_SLUG} AND (attribute_not_exists(#cImageStatus) OR size(#cImageStatus) = :cZero) AND ${uploads.ConditionExpression}`,
+        ExpressionAttributeNames: { '#cId': 'id', '#cTtl': 'ttl', '#cSlug': 'slug', '#cImageStatus': 'imageStatus', ...uploads.ExpressionAttributeNames },
+        ExpressionAttributeValues: { ':cNow': precondition.nowSeconds, ':cSlug': precondition.slug, ':cZero': 0, ...uploads.ExpressionAttributeValues },
+      }
+    }
   }
 }
 
@@ -105,21 +127,29 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     }
   }
 
-  async function ensureImageStatusMap(id: string): Promise<void> {
+  async function ensureMaps(id: string, attributes: readonly string[]): Promise<void> {
+    if (attributes.length === 0) return
     try {
       await client.send(
         new UpdateCommand({
           TableName: tableName,
           Key: { id },
-          UpdateExpression: 'SET #imageStatus = if_not_exists(#imageStatus, :empty)',
+          UpdateExpression: `SET ${attributes.map((_, index) => `#m${index} = if_not_exists(#m${index}, :empty)`).join(', ')}`,
           ConditionExpression: 'attribute_exists(#id)',
-          ExpressionAttributeNames: { '#imageStatus': 'imageStatus', '#id': 'id' },
+          ExpressionAttributeNames: { '#id': 'id', ...Object.fromEntries(attributes.map((attribute, index) => [`#m${index}`, attribute])) },
           ExpressionAttributeValues: { ':empty': {} },
         }),
       )
     } catch (error) {
       if (!isConditionFailure(error)) throw error
     }
+  }
+
+  async function uploadKeysOf(id: string): Promise<string[]> {
+    const result = await client.send(
+      new GetCommand({ TableName: tableName, Key: { id }, ConsistentRead: true, ProjectionExpression: '#uploads', ExpressionAttributeNames: { '#uploads': 'uploadsInProgress' } }),
+    )
+    return Object.keys((result.Item?.uploadsInProgress as Record<string, unknown> | undefined) ?? {})
   }
 
   async function getById(id: string): Promise<Recipe | undefined> {
@@ -160,18 +190,24 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     },
 
     async commit(id, change, precondition) {
-      const { set, remove = [], forgetImages = [] } = change
-      if (forgetImages.length > 0) await ensureImageStatusMap(id)
-      const condition = conditionFor(precondition)
+      const { set, remove = [], forgetImages = [], startUpload, stampImage } = change
+      await ensureMaps(id, [
+        ...(forgetImages.length > 0 || stampImage ? ['imageStatus'] : []),
+        ...(startUpload || stampImage ? ['uploadsInProgress'] : []),
+      ])
+      const condition = conditionFor(precondition, precondition.kind === 'slug_unlocked' ? await uploadKeysOf(id) : [])
       const setNames = Object.keys(set).filter((attribute) => attribute !== 'id')
+      const sets = [
+        ...setNames.map((_, index) => `#s${index} = :s${index}`),
+        ...(startUpload ? ['#uploads.#upload = :uploadLapsesAt'] : []),
+        ...(stampImage ? ['#imageStatus.#stamped = :processedAt'] : []),
+      ]
       const removals = [
         ...remove.map((_, index) => `#r${index}`),
-        ...forgetImages.map((_, index) => `#fImageStatus.#f${index}`),
+        ...forgetImages.map((_, index) => `#imageStatus.#f${index}`),
+        ...(stampImage ? ['#uploads.#stamped'] : []),
       ]
-      const clauses = [
-        setNames.length > 0 ? `SET ${setNames.map((_, index) => `#s${index} = :s${index}`).join(', ')}` : '',
-        removals.length > 0 ? `REMOVE ${removals.join(', ')}` : '',
-      ]
+      const clauses = [sets.length > 0 ? `SET ${sets.join(', ')}` : '', removals.length > 0 ? `REMOVE ${removals.join(', ')}` : '']
       try {
         const result = await client.send(
           new UpdateCommand({
@@ -183,12 +219,17 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
               ...condition.ExpressionAttributeNames,
               ...Object.fromEntries(setNames.map((attribute, index) => [`#s${index}`, attribute])),
               ...Object.fromEntries(remove.map((attribute, index) => [`#r${index}`, attribute])),
-              ...(forgetImages.length > 0 ? { '#fImageStatus': 'imageStatus' } : {}),
+              ...(forgetImages.length > 0 || stampImage ? { '#imageStatus': 'imageStatus' } : {}),
+              ...(startUpload || stampImage ? { '#uploads': 'uploadsInProgress' } : {}),
               ...Object.fromEntries(forgetImages.map((image, index) => [`#f${index}`, processedKey(image)])),
+              ...(startUpload ? { '#upload': processedKey(startUpload.image) } : {}),
+              ...(stampImage ? { '#stamped': processedKey(stampImage.image) } : {}),
             },
             ExpressionAttributeValues: {
               ...condition.ExpressionAttributeValues,
               ...Object.fromEntries(setNames.map((attribute, index) => [`:s${index}`, set[attribute]])),
+              ...(startUpload ? { ':uploadLapsesAt': startUpload.lapsesAt } : {}),
+              ...(stampImage ? { ':processedAt': stampImage.processedAt } : {}),
             },
             ReturnValues: 'ALL_OLD',
             ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
@@ -221,6 +262,10 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
 
     async deleteImages(images) {
       await deleteKeys(images.flatMap((image) => Object.values(variantKeys(image))))
+    },
+
+    async presignUpload(image, expiresInSeconds) {
+      return getSignedUrl(s3, new PutObjectCommand({ Bucket: bucketName, Key: uploadKey(image) }), { expiresIn: expiresInSeconds })
     },
 
     async removeImagesOf(slug) {

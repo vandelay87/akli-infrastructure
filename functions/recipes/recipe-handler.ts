@@ -1,10 +1,11 @@
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { S3Client } from '@aws-sdk/client-s3'
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { isValidSlug } from './recipe-image'
 import type { Recipe } from './recipe-persistence'
 import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
 import { createRecipeStore, type RecipeStore } from './recipe-store'
-import { docClient } from './recipe-table'
 
 const s3Client = new S3Client({})
 
@@ -49,6 +50,10 @@ const SLUG_LOCKED_RESPONSE = {
   message: 'Cannot change slug after images have been uploaded. Delete uploaded images first.',
 } as const
 
+function recipeBody({ uploadsLapseAt: _uploadsLapseAt, ...recipe }: Recipe): Record<string, unknown> {
+  return recipe
+}
+
 function lightweightRecipe(recipe: Recipe): Record<string, unknown> {
   return {
     id: recipe.id,
@@ -80,7 +85,7 @@ export function createRecipeHandler(store: RecipeStore) {
 export const handler = createRecipeHandler(
   createRecipeStore({
     persistence: createDynamoRecipePersistence({
-      client: docClient,
+      client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
       s3: s3Client,
       tableName: process.env.TABLE_NAME ?? '',
       bucketName: IMAGE_BUCKET_NAME,
@@ -135,7 +140,7 @@ async function handleGetAdminRecipeById(store: RecipeStore, event: APIGatewayPro
   const result = await store.getById(id)
   if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  return json(200, result.recipe)
+  return json(200, recipeBody(result.recipe))
 }
 
 async function handleGetBySlug(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
@@ -145,14 +150,14 @@ async function handleGetBySlug(store: RecipeStore, event: APIGatewayProxyEventV2
   const result = await store.getPublishedBySlug(slug)
   if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  return json(200, result.recipe)
+  return json(200, recipeBody(result.recipe))
 }
 
 async function handleListUserRecipes(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const payload = decodeJwt(event)
   if (!payload) return json(401, { error: 'Unauthorised' })
 
-  return json(200, await store.listByAuthor(payload.sub))
+  return json(200, (await store.listByAuthor(payload.sub)).map(recipeBody))
 }
 
 async function handleCreateDraft(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
@@ -188,7 +193,7 @@ async function handleUpdateRecipe(store: RecipeStore, event: APIGatewayProxyEven
   const result = await store.patch(id, body)
   switch (result.outcome) {
     case 'ok':
-      return json(200, result.recipe)
+      return json(200, recipeBody(result.recipe))
     case 'not_found':
       return json(404, { error: 'Recipe not found' })
     case 'invalid_field':
@@ -214,7 +219,7 @@ async function handlePublish(store: RecipeStore, event: APIGatewayProxyEventV2):
   if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
   if (result.outcome === 'invalid') return json(400, { errors: result.errors })
 
-  return json(200, result.recipe)
+  return json(200, recipeBody(result.recipe))
 }
 
 async function handleUnpublish(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
@@ -228,7 +233,7 @@ async function handleUnpublish(store: RecipeStore, event: APIGatewayProxyEventV2
   const result = await store.unpublish(id)
   if (result.outcome === 'not_found') return json(404, { error: 'Recipe not found' })
 
-  return json(200, result.recipe)
+  return json(200, recipeBody(result.recipe))
 }
 
 async function handleDeleteRecipe(store: RecipeStore, event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {

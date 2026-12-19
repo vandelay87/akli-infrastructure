@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectsCommand, ListObjectsV2Command, S3Client, type PutObjectCommand } from '@aws-sdk/client-s3'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { mockClient } from 'aws-sdk-client-mock'
 import { coverImageOf, stepImageOf } from './recipe-image'
 import { createDynamoRecipePersistence, RECIPES_TABLE_SCHEMA } from './recipe-persistence-dynamodb'
+
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn().mockResolvedValue('https://signed.example/upload') }))
 
 const RECIPES_TF = join(__dirname, '../../terraform/prod/recipes.tf')
 
@@ -174,5 +177,22 @@ describe('deleting Recipe Images', () => {
 
     expect(error).toHaveBeenCalled()
     error.mockRestore()
+  })
+})
+
+describe('presigning an upload', () => {
+  it("signs a PUT to the image's upload key in the image bucket, for the given lifetime", async () => {
+    const persistence = createDynamoRecipePersistence({
+      client: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' })),
+      s3: new S3Client({ region: 'eu-west-2' }),
+      tableName: 'recipes',
+      bucketName: 'recipe-images',
+    })
+
+    expect(await persistence.presignUpload(stepImageOf('lamb-ragu', 'step-1'), 900)).toBe('https://signed.example/upload')
+
+    const [, command, options] = (getSignedUrl as jest.Mock).mock.calls[0] as [unknown, PutObjectCommand, { expiresIn: number }]
+    expect(command.input).toEqual({ Bucket: 'recipe-images', Key: 'uploads/recipes/lamb-ragu/step-step-1' })
+    expect(options).toEqual({ expiresIn: 900 })
   })
 })
