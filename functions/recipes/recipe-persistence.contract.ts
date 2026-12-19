@@ -203,7 +203,7 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
             }),
           ])
 
-          const result = await persistence.commit('1', { set: {}, stampImage: { image: cover, processedAt: 1234 } }, live)
+          const result = await persistence.commit('1', { set: {}, markProcessed: { image: cover, processedAt: 1234 } }, live)
 
           expect(result).toEqual(expect.objectContaining({ committed: true, recipe: expect.objectContaining({ coverImage: { alt: 'cover', processedAt: 1234 }, uploadsLapseAt: PAST_TTL }) }))
           expect(await persistence.getById('1')).toEqual(expect.objectContaining({ coverImage: { alt: 'cover', processedAt: 1234 }, uploadsLapseAt: PAST_TTL }))
@@ -212,7 +212,7 @@ export function describeRecipePersistenceContract(name: string, setup: Persisten
         it('stamps an image on a row with no upload maps', async () => {
           const persistence = await setup([row('1', { steps: [{ stepId, image: { alt: 'step' } }] })])
 
-          await persistence.commit('1', { set: {}, stampImage: { image: step, processedAt: 1234 } }, live)
+          await persistence.commit('1', { set: {}, markProcessed: { image: step, processedAt: 1234 } }, live)
 
           expect(await persistence.getById('1')).toEqual(expect.objectContaining({ steps: [{ stepId, image: { alt: 'step', processedAt: 1234 } }] }))
         })

@@ -328,13 +328,13 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
 
     async markImageProcessed(image) {
       const holder = (await persistence.findBySlug(image.slug)).find(isLive)
-      if (!holder) return NOT_FOUND
+      if (!holder) return { outcome: 'not_found' }
       const result = await persistence.commit(
         holder.id,
-        { set: {}, stampImage: { image, processedAt: clock().getTime() } },
+        { set: {}, markProcessed: { image, processedAt: clock().getTime() } },
         { kind: 'at_slug', nowSeconds: nowSeconds(), slug: image.slug },
       )
-      return result.committed ? { outcome: 'ok' } : NOT_FOUND
+      return { outcome: result.committed ? 'ok' : 'not_found' }
     },
   }
 }

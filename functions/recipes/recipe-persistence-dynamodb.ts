@@ -51,7 +51,11 @@ const AT_SLUG = `${LIVE} AND #cSlug = :cSlug`
 
 function uploadsLapsed(uploadKeys: readonly string[]): Pick<Condition, 'ConditionExpression' | 'ExpressionAttributeNames'> & { ExpressionAttributeValues: Record<string, unknown> } {
   if (uploadKeys.length === 0) {
-    return { ConditionExpression: '(attribute_not_exists(#cUploads) OR size(#cUploads) = :cZero)', ExpressionAttributeNames: { '#cUploads': 'uploadsInProgress' }, ExpressionAttributeValues: {} }
+    return {
+      ConditionExpression: '(attribute_not_exists(#cUploads) OR size(#cUploads) = :cZero)',
+      ExpressionAttributeNames: { '#cUploads': 'uploadsInProgress' },
+      ExpressionAttributeValues: { ':cZero': 0 },
+    }
   }
   return {
     ConditionExpression: ['size(#cUploads) = :cUploadCount', ...uploadKeys.map((_, index) => `#cUploads.#cU${index} <= :cNow`)].join(' AND '),
@@ -127,7 +131,7 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     }
   }
 
-  async function ensureMaps(id: string, attributes: readonly string[]): Promise<void> {
+  async function ensureEmptyMaps(id: string, attributes: readonly string[]): Promise<void> {
     if (attributes.length === 0) return
     try {
       await client.send(
@@ -190,22 +194,22 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     },
 
     async commit(id, change, precondition) {
-      const { set, remove = [], forgetImages = [], startUpload, stampImage } = change
-      await ensureMaps(id, [
-        ...(forgetImages.length > 0 || stampImage ? ['imageStatus'] : []),
-        ...(startUpload || stampImage ? ['uploadsInProgress'] : []),
+      const { set, remove = [], forgetImages = [], startUpload, markProcessed } = change
+      await ensureEmptyMaps(id, [
+        ...(forgetImages.length > 0 || markProcessed ? ['imageStatus'] : []),
+        ...(startUpload || markProcessed ? ['uploadsInProgress'] : []),
       ])
       const condition = conditionFor(precondition, precondition.kind === 'slug_unlocked' ? await uploadKeysOf(id) : [])
       const setNames = Object.keys(set).filter((attribute) => attribute !== 'id')
       const sets = [
         ...setNames.map((_, index) => `#s${index} = :s${index}`),
         ...(startUpload ? ['#uploads.#upload = :uploadLapsesAt'] : []),
-        ...(stampImage ? ['#imageStatus.#stamped = :processedAt'] : []),
+        ...(markProcessed ? ['#imageStatus.#processed = :processedAt'] : []),
       ]
       const removals = [
         ...remove.map((_, index) => `#r${index}`),
         ...forgetImages.map((_, index) => `#imageStatus.#f${index}`),
-        ...(stampImage ? ['#uploads.#stamped'] : []),
+        ...(markProcessed ? ['#uploads.#processed'] : []),
       ]
       const clauses = [sets.length > 0 ? `SET ${sets.join(', ')}` : '', removals.length > 0 ? `REMOVE ${removals.join(', ')}` : '']
       try {
@@ -219,17 +223,17 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
               ...condition.ExpressionAttributeNames,
               ...Object.fromEntries(setNames.map((attribute, index) => [`#s${index}`, attribute])),
               ...Object.fromEntries(remove.map((attribute, index) => [`#r${index}`, attribute])),
-              ...(forgetImages.length > 0 || stampImage ? { '#imageStatus': 'imageStatus' } : {}),
-              ...(startUpload || stampImage ? { '#uploads': 'uploadsInProgress' } : {}),
+              ...(forgetImages.length > 0 || markProcessed ? { '#imageStatus': 'imageStatus' } : {}),
+              ...(startUpload || markProcessed ? { '#uploads': 'uploadsInProgress' } : {}),
               ...Object.fromEntries(forgetImages.map((image, index) => [`#f${index}`, processedKey(image)])),
               ...(startUpload ? { '#upload': processedKey(startUpload.image) } : {}),
-              ...(stampImage ? { '#stamped': processedKey(stampImage.image) } : {}),
+              ...(markProcessed ? { '#processed': processedKey(markProcessed.image) } : {}),
             },
             ExpressionAttributeValues: {
               ...condition.ExpressionAttributeValues,
               ...Object.fromEntries(setNames.map((attribute, index) => [`:s${index}`, set[attribute]])),
               ...(startUpload ? { ':uploadLapsesAt': startUpload.lapsesAt } : {}),
-              ...(stampImage ? { ':processedAt': stampImage.processedAt } : {}),
+              ...(markProcessed ? { ':processedAt': markProcessed.processedAt } : {}),
             },
             ReturnValues: 'ALL_OLD',
             ReturnValuesOnConditionCheckFailure: 'ALL_OLD',

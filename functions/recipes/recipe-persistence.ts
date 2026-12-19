@@ -40,7 +40,7 @@ export interface RecipeChange {
   readonly remove?: readonly string[]
   readonly forgetImages?: readonly RecipeImage[]
   readonly startUpload?: { readonly image: RecipeImage; readonly lapsesAt: number }
-  readonly stampImage?: { readonly image: RecipeImage; readonly processedAt: number }
+  readonly markProcessed?: { readonly image: RecipeImage; readonly processedAt: number }
 }
 
 export type CommitFailure = 'slug_locked' | 'precondition_failed'
@@ -65,10 +65,10 @@ export interface RecipePersistence {
 const isLiveRow = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
   row !== undefined && (typeof row.ttl !== 'number' || row.ttl > nowSeconds)
 
-const mapOf = (value: unknown): Record<string, number> => (value as Record<string, number> | undefined) ?? {}
+const numberMapOf = (value: unknown): Record<string, number> => (value as Record<string, number> | undefined) ?? {}
 
 const isSlugLocked = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
-  Object.keys(mapOf(row?.imageStatus)).length > 0 || Object.values(mapOf(row?.uploadsInProgress)).some((lapsesAt) => lapsesAt > nowSeconds)
+  Object.keys(numberMapOf(row?.imageStatus)).length > 0 || Object.values(numberMapOf(row?.uploadsInProgress)).some((lapsesAt) => lapsesAt > nowSeconds)
 
 const isAtSlug = (row: RecipeRow | undefined, nowSeconds: number, slug: string): boolean => isLiveRow(row, nowSeconds) && row?.slug === slug
 
@@ -88,21 +88,21 @@ export function holds(precondition: Precondition, row: RecipeRow | undefined): b
 }
 
 export function applyChange(id: string, row: RecipeRow | undefined, change: RecipeChange): RecipeRow {
-  const { set, remove = [], forgetImages = [], startUpload, stampImage } = change
+  const { set, remove = [], forgetImages = [], startUpload, markProcessed } = change
   const next: Record<string, unknown> = { ...row, ...set, id }
   for (const attribute of remove) delete next[attribute]
   if (forgetImages.length > 0 && next.imageStatus) {
-    const imageStatus = { ...mapOf(next.imageStatus) }
+    const imageStatus = { ...numberMapOf(next.imageStatus) }
     for (const image of forgetImages) delete imageStatus[processedKey(image)]
     next.imageStatus = imageStatus
   }
   if (startUpload) {
-    next.uploadsInProgress = { ...mapOf(next.uploadsInProgress), [processedKey(startUpload.image)]: startUpload.lapsesAt }
+    next.uploadsInProgress = { ...numberMapOf(next.uploadsInProgress), [processedKey(startUpload.image)]: startUpload.lapsesAt }
   }
-  if (stampImage) {
-    const key = processedKey(stampImage.image)
-    const { [key]: _released, ...uploadsInProgress } = mapOf(next.uploadsInProgress)
-    next.imageStatus = { ...mapOf(next.imageStatus), [key]: stampImage.processedAt }
+  if (markProcessed) {
+    const key = processedKey(markProcessed.image)
+    const { [key]: _released, ...uploadsInProgress } = numberMapOf(next.uploadsInProgress)
+    next.imageStatus = { ...numberMapOf(next.imageStatus), [key]: markProcessed.processedAt }
     next.uploadsInProgress = uploadsInProgress
   }
   return next
@@ -123,8 +123,8 @@ export function tagsOf(tags: unknown): string[] {
 
 export function recipeFromRow(row: RecipeRow): Recipe {
   const { imageStatus, uploadsInProgress, ...rest } = row
-  const processed = mapOf(imageStatus)
-  const lapseTimes = Object.values(mapOf(uploadsInProgress))
+  const processed = numberMapOf(imageStatus)
+  const lapseTimes = Object.values(numberMapOf(uploadsInProgress))
   const slug = typeof row.slug === 'string' ? row.slug : undefined
   const coverImage = row.coverImage as RecipeImageRef | undefined
 
