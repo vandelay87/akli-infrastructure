@@ -16,7 +16,7 @@ terraform/
     lambda-function/    # function + role + log group, from a built zip
 functions/              # Lambda handlers by service, with their Jest tests
   build.ts              # esbuild → one deterministic zip per function in functions/dist/
-scripts/                # owner-run scripts (Paper Plane moderation)
+scripts/                # owner-run scripts (Paper Plane moderation, orphaned recipe images)
 test/scripts/           # Jest tests for scripts/
 assets/errors/404.html  # images.akli.dev's error page
 ```
@@ -82,6 +82,7 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 | `pnpm lint` | Run ESLint |
 | `pnpm typecheck` | Type-check the TypeScript |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
+| `pnpm recipe-images:orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images") |
 
 Terraform checks, from the repo root:
 
@@ -140,6 +141,17 @@ pnpm paper-plane:moderate rename <playerId> <new display name>
 Both exit 1 when the player has no entry or the name is refused, and 2 on bad usage. Entries are keyed by player ID; find one in the table by its display name.
 
 The top list is cached at the edge for 30 s, so a deleted or renamed entry can still show there for up to 30 s after the script succeeds.
+
+## Orphaned recipe images
+
+The `recipes-image-cleanup` function removes the images of every recipe deleted or expired since it was deployed (ADR 0004). Images orphaned before then are removed once by a script, run locally with AWS credentials that can read the `recipes` table and list and delete in the recipe image bucket in `eu-west-2`:
+
+```bash
+pnpm recipe-images:orphans          # dry run: lists what it would delete
+pnpm recipe-images:orphans --apply  # deletes it
+```
+
+A slug prefix under `recipes/` or `uploads/recipes/` is orphaned when no row in the table holds its slug. An expired Draft that DynamoDB has not deleted yet still holds its slug, because the stream cleans its images up when the row goes. Objects written after the script started are kept, so a recipe created on an orphaned slug mid-run keeps its new images. The script finds the bucket from the account of the credentials it runs with. It exits 2 on bad usage.
 
 ## Tags
 
