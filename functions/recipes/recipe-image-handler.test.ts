@@ -1,43 +1,31 @@
-import { S3Client } from '@aws-sdk/client-s3'
-import type { PutObjectCommand } from '@aws-sdk/client-s3'
-import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb'
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
-import { mockClient } from 'aws-sdk-client-mock'
+import { createRecipeImageHandler } from './recipe-image-handler'
+import type { RecipeRow } from './recipe-persistence'
+import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
+import { createRecipeStore, UPLOAD_URL_SECONDS, type RecipeStore } from './recipe-store'
 
-// jest.mock() is hoisted above imports, so the handler imports the mocked module.
-jest.mock('@aws-sdk/s3-request-presigner', () => ({
-  getSignedUrl: jest.fn().mockResolvedValue('https://mock-presigned-url.s3.amazonaws.com/test'),
-}))
-
-const s3Mock = mockClient(S3Client)
-const ddbMock = mockClient(DynamoDBDocumentClient)
-
-process.env.IMAGE_BUCKET_NAME = 'test-recipe-images-bucket'
-process.env.TABLE_NAME = 'test-recipes-table'
-
-import { handler } from './recipe-image-handler'
-
-// Build a fake JWT with the given payload (header.payload.signature)
 function fakeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const signature = 'fake-signature'
-  return `${header}.${body}.${signature}`
+  return `${header}.${body}.fake-signature`
 }
 
 const contributorToken = fakeJwt({ 'cognito:groups': ['contributor'], sub: 'contributor-user-id', email: 'contributor@example.com', name: 'Test Contributor' })
 
+const NOW = new Date('2026-12-19T12:00:00Z')
+const NOW_SECONDS = NOW.getTime() / 1000
 const RECIPE_ID = 'recipe-uuid-1'
 const RECIPE_SLUG = 'beans-on-toast'
 const STEP_ID_A = '9d904a59-e83f-43b8-9f40-fbdb3008974c'
 const STEP_ID_B = 'b51ad2e3-2c3e-4b6e-9d3a-1f8e8b2a7c11'
 const STEP_ID_NOT_IN_RECIPE = 'cccccccc-cccc-4ccc-bccc-cccccccccccc'
 
-function recipeItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function recipeRow(overrides: Record<string, unknown> = {}): RecipeRow {
   return {
     id: RECIPE_ID,
     slug: RECIPE_SLUG,
+    status: 'published',
+    imageStatus: {},
     steps: [
       { stepId: STEP_ID_A, order: 1, text: 'Toast the bread.' },
       { stepId: STEP_ID_B, order: 2, text: 'Heat the beans.' },
@@ -46,277 +34,141 @@ function recipeItem(overrides: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
+function setup(...rows: RecipeRow[]) {
+  const store = createRecipeStore({ persistence: createInMemoryRecipePersistence(rows), clock: () => NOW })
+  return { store, handler: createRecipeImageHandler(store) }
+}
+
 function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
   return {
     version: '2.0',
     routeKey: 'POST /recipes/images/upload-url',
     rawPath: '/recipes/images/upload-url',
     rawQueryString: '',
-    headers: {},
-    requestContext: {
-      accountId: '123456789012',
-      apiId: 'test-api',
-      domainName: 'test.execute-api.eu-west-2.amazonaws.com',
-      domainPrefix: 'test',
-      http: {
-        method: 'POST',
-        path: '/recipes/images/upload-url',
-        protocol: 'HTTP/1.1',
-        sourceIp: '127.0.0.1',
-        userAgent: 'test',
-      },
-      requestId: 'test-request-id',
-      routeKey: 'POST /recipes/images/upload-url',
-      stage: '$default',
-      time: '01/Jan/2026:00:00:00 +0000',
-      timeEpoch: 0,
-    },
+    headers: { authorization: `Bearer ${contributorToken}` },
     isBase64Encoded: false,
     ...overrides,
   } as APIGatewayProxyEventV2
 }
 
-function lastPresignedKey(): string | undefined {
-  const calls = (getSignedUrl as jest.Mock).mock.calls
-  if (calls.length === 0) return undefined
-  const command = calls[calls.length - 1][1] as PutObjectCommand
-  return command.input.Key
+const uploadRequest = (body: Record<string, unknown>) => makeEvent({ body: JSON.stringify(body) })
+
+const expectedUrl = (key: string) => `memory://${key}?expiresIn=${UPLOAD_URL_SECONDS}`
+
+async function requestUpload(handler: ReturnType<typeof createRecipeImageHandler>, body: Record<string, unknown>) {
+  const result = await handler(uploadRequest(body))
+  return { statusCode: result.statusCode, body: JSON.parse(result.body as string) as Record<string, unknown> }
 }
 
-describe('Recipe Image handler', () => {
-  beforeEach(() => {
-    s3Mock.reset()
-    ddbMock.reset()
-    ;(getSignedUrl as jest.Mock).mockClear()
-    ;(getSignedUrl as jest.Mock).mockResolvedValue('https://mock-presigned-url.s3.amazonaws.com/test')
-  })
+describe('POST /recipes/images/upload-url', () => {
+  it('returns 200 with only the upload URL for the cover', async () => {
+    const { handler } = setup(recipeRow())
 
-  // ─── POST /recipes/images/upload-url — response shape ───────────────
-  describe('POST /recipes/images/upload-url — response shape', () => {
-    it('returns 200 with uploadUrl and no key field', async () => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'cover' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(typeof body.uploadUrl).toBe('string')
-      expect(body).not.toHaveProperty('key')
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'cover' })).toEqual({
+      statusCode: 200,
+      body: { uploadUrl: expectedUrl(`uploads/recipes/${RECIPE_SLUG}/cover`) },
     })
   })
 
-  // ─── POST /recipes/images/upload-url — cover image ──────────────────
-  describe('POST /recipes/images/upload-url — cover image', () => {
-    it('builds the presigned key as uploads/recipes/<slug>/cover using the slug from the recipe item', async () => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'cover' }),
-      })
+  it('ignores a stray stepId on a cover request', async () => {
+    const { handler } = setup(recipeRow())
 
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      expect(lastPresignedKey()).toBe(`uploads/recipes/${RECIPE_SLUG}/cover`)
-    })
-
-    it('ignores a stray stepId on a cover request (no 400) and still produces the cover key', async () => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'cover', stepId: STEP_ID_A }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      expect(lastPresignedKey()).toBe(`uploads/recipes/${RECIPE_SLUG}/cover`)
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'cover', stepId: STEP_ID_A })).toEqual({
+      statusCode: 200,
+      body: { uploadUrl: expectedUrl(`uploads/recipes/${RECIPE_SLUG}/cover`) },
     })
   })
 
-  // ─── POST /recipes/images/upload-url — step image ───────────────────
-  describe('POST /recipes/images/upload-url — step image', () => {
-    it('builds the presigned key as uploads/recipes/<slug>/step-<stepId> using the slug from the recipe item', async () => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_A }),
-      })
+  it("returns the step image's upload URL", async () => {
+    const { handler } = setup(recipeRow())
 
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(200)
-      expect(lastPresignedKey()).toBe(`uploads/recipes/${RECIPE_SLUG}/step-${STEP_ID_A}`)
-    })
-
-    it('returns 400 when a step upload arrives without a stepId', async () => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'step' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it.each([
-      ['not-a-uuid'],
-      ['abc'],
-      ['12345'],
-      ['00000000-0000-0000-0000-000000000000'], // valid format-ish but not v1-5 (version nibble 0)
-    ])('returns 400 when stepId %s is not a valid UUID', async (badStepId) => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'step', stepId: badStepId }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it("returns 404 when stepId is a valid UUID but doesn't appear in the recipe's steps", async () => {
-      ddbMock.on(GetCommand).resolves({ Item: recipeItem() })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_NOT_IN_RECIPE }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_A })).toEqual({
+      statusCode: 200,
+      body: { uploadUrl: expectedUrl(`uploads/recipes/${RECIPE_SLUG}/step-${STEP_ID_A}`) },
     })
   })
 
-  // ─── POST /recipes/images/upload-url — recipe not found ─────────────
-  describe('POST /recipes/images/upload-url — recipe not found', () => {
-    it('returns 404 for a cover upload when GetItem returns no Item', async () => {
-      ddbMock.on(GetCommand).resolves({})
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: 'nonexistent-id', imageType: 'cover' }),
-      })
+  it('holds the Slug Lock while the upload is in progress', async () => {
+    const { handler, store } = setup(recipeRow())
 
-      const result = await handler(event)
+    await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'cover' })
 
-      expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
+    expect(await store.patch(RECIPE_ID, { slug: 'beans-on-sourdough' })).toEqual({ outcome: 'slug_locked' })
+  })
 
-    it('returns 404 for a recipe with no slug instead of signing an upload for it', async () => {
-      ddbMock.on(GetCommand).resolves({ Item: { id: 'no-slug-id', authorId: 'user-1', steps: [] } })
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: 'no-slug-id', imageType: 'cover' }),
-      })
+  it('returns 400 when a step upload arrives without a stepId', async () => {
+    const { handler } = setup(recipeRow())
 
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(404)
-    })
-
-    it('returns 404 for a step upload when GetItem returns no Item', async () => {
-      ddbMock.on(GetCommand).resolves({})
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: 'nonexistent-id', imageType: 'step', stepId: STEP_ID_A }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step' })).toEqual({
+      statusCode: 400,
+      body: { error: 'stepId is required for step images' },
     })
   })
 
-  // ─── POST /recipes/images/upload-url — auth + validation ────────────
-  describe('POST /recipes/images/upload-url — auth + validation', () => {
-    it('returns 401 without bearer token', async () => {
-      const event = makeEvent({
-        headers: {},
-        body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'cover' }),
-      })
+  it.each([['not-a-uuid'], ['12345'], ['00000000-0000-0000-0000-000000000000']])('returns 400 invalid_stepId for %s', async (stepId) => {
+    const { handler } = setup(recipeRow())
 
-      const result = await handler(event)
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step', stepId })).toEqual({ statusCode: 400, body: { error: 'invalid_stepId' } })
+  })
 
-      expect(result.statusCode).toBe(401)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
+  it("returns 404 step_not_found for a step the recipe doesn't have", async () => {
+    const { handler } = setup(recipeRow())
 
-    it('returns 400 for missing recipeId', async () => {
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ imageType: 'cover' }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
-
-    it('returns 400 for missing imageType', async () => {
-      const event = makeEvent({
-        headers: { authorization: `Bearer ${contributorToken}` },
-        body: JSON.stringify({ recipeId: RECIPE_ID }),
-      })
-
-      const result = await handler(event)
-
-      expect(result.statusCode).toBe(400)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_NOT_IN_RECIPE })).toEqual({
+      statusCode: 404,
+      body: { error: 'step_not_found' },
     })
   })
 
-  // ─── Unknown route ──────────────────────────────────────────────────
-  describe('Unknown route', () => {
-    it('returns 404 for unmatched route', async () => {
-      const event = makeEvent({
-        routeKey: 'GET /unknown',
-        rawPath: '/unknown',
-        requestContext: {
-          accountId: '123456789012',
-          apiId: 'test-api',
-          domainName: 'test.execute-api.eu-west-2.amazonaws.com',
-          domainPrefix: 'test',
-          http: {
-            method: 'GET',
-            path: '/unknown',
-            protocol: 'HTTP/1.1',
-            sourceIp: '127.0.0.1',
-            userAgent: 'test',
-          },
-          requestId: 'test-request-id',
-          routeKey: 'GET /unknown',
-          stage: '$default',
-          time: '01/Jan/2026:00:00:00 +0000',
-          timeEpoch: 0,
-        },
-      })
+  it.each<[string, RecipeRow[]]>([
+    ['a missing recipe', []],
+    ['an expired Draft', [recipeRow({ status: 'draft', ttl: NOW_SECONDS - 1 })]],
+    ['a recipe with no slug', [recipeRow({ slug: undefined })]],
+  ])('returns 404 for %s', async (_, rows) => {
+    const { handler } = setup(...rows)
 
-      const result = await handler(event)
+    for (const body of [
+      { recipeId: RECIPE_ID, imageType: 'cover' },
+      { recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_A },
+    ]) {
+      expect(await requestUpload(handler, body)).toEqual({ statusCode: 404, body: { error: 'Recipe not found' } })
+    }
+  })
 
-      expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toHaveProperty('error')
-    })
+  it('returns 409 conflict when the slug changes while the upload is being recorded', async () => {
+    const store: RecipeStore = { ...setup().store, startImageUpload: async () => ({ outcome: 'conflict' }) }
+
+    expect((await createRecipeImageHandler(store)(uploadRequest({ recipeId: RECIPE_ID, imageType: 'cover' }))).statusCode).toBe(409)
+  })
+
+  it('returns 401 without a bearer token', async () => {
+    const { handler } = setup(recipeRow())
+
+    const result = await handler(makeEvent({ headers: {}, body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'cover' }) }))
+
+    expect(result.statusCode).toBe(401)
+  })
+
+  it.each([
+    ['recipeId', { imageType: 'cover' }],
+    ['imageType', { recipeId: RECIPE_ID }],
+  ])('returns 400 without %s', async (_, body) => {
+    const { handler } = setup(recipeRow())
+
+    expect((await requestUpload(handler, body)).statusCode).toBe(400)
+  })
+
+  it('returns 500 when the store fails', async () => {
+    const store: RecipeStore = { ...setup().store, startImageUpload: async () => Promise.reject(new Error('boom')) }
+
+    expect((await createRecipeImageHandler(store)(uploadRequest({ recipeId: RECIPE_ID, imageType: 'cover' }))).statusCode).toBe(500)
+  })
+})
+
+describe('Unknown route', () => {
+  it('returns 404', async () => {
+    const { handler } = setup()
+
+    expect((await handler(makeEvent({ routeKey: 'GET /unknown' }))).statusCode).toBe(404)
   })
 })

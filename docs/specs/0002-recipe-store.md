@@ -77,7 +77,7 @@ Every removed recipe row, whether deleted or expired, has its images cleaned up 
   - Removes the `imageStatus` entries of images the edit drops, then deletes their variants, working out which images were dropped from the row as it was before the commit.
 - **`publish` and `unpublish`:** publish applies the publish checks and returns `invalid` with field errors. Both are idempotent. Unpublishing makes the recipe a Draft with a fresh expiry.
 - **`delete`:** removes the row only. The stream function removes the images (ADR 0004).
-- **`startImageUpload`:** checks the recipe and the step, records the upload as in progress, and returns a presigned URL. One constant (15 minutes) sets both the URL's lifetime and how long the upload holds the Slug Lock.
+- **`startImageUpload`:** checks the recipe and the step, records the upload as in progress, and returns a presigned URL. The URL is valid for 15 minutes. The upload holds the Slug Lock for 5 minutes longer, because S3 checks a presigned URL's expiry only when an upload starts and the resizer still has to process the image. Starting an upload also removes the in-progress entries that have lapsed, so the map doesn't grow. If the slug changes between the read and the commit, the outcome is `conflict`.
 - **`markImageProcessed`:** stamps `imageStatus` and clears the upload's in-progress entry. It returns `not_found` for a recipe that is missing or expired.
 
 ### Lifecycle rules
@@ -114,6 +114,7 @@ Every removed recipe row, whether deleted or expired, has its images cleaned up 
 - Routes, status codes and response shapes stay the same, apart from these changes:
   - Expired Drafts return 404 and are left out of every list.
   - `slug_locked` also covers an upload in progress.
+  - Issuing an upload URL returns 409 `conflict` when the recipe's slug changes while the upload is being recorded.
   - PATCH ignores fields that aren't editable and returns 400 `invalid_field` for an editable field with the wrong type.
   - A delete returns before the images are gone.
 - A malformed body returning 500, and JWT payloads decoded without being verified, belong to architecture finding #4 and are not touched here.

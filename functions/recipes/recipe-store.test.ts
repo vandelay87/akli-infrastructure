@@ -622,3 +622,108 @@ describe('Recipe store edits', () => {
     })
   })
 })
+
+describe('Recipe store image uploads', () => {
+  const stepId = 'a0000000-0000-4000-8000-000000000001'
+  const cover = { kind: 'cover' } as const
+
+  function clocked(...rows: RecipeRow[]) {
+    const persistence = createInMemoryRecipePersistence(rows)
+    const clock = { now: NOW }
+    return { persistence, clock, store: createRecipeStore({ persistence, clock: () => clock.now }) }
+  }
+
+  const secondsAfter = (seconds: number) => new Date(NOW.getTime() + seconds * 1000)
+
+  describe('starting an upload', () => {
+    it('returns an upload URL for the slot, valid for 15 minutes', async () => {
+      const { store } = clocked(draft({ steps: [{ stepId }] }))
+
+      expect(await store.startImageUpload('recipe-1', cover)).toEqual({
+        outcome: 'ok',
+        uploadUrl: `memory://uploads/recipes/lamb-ragu/cover?expiresIn=${15 * 60}`,
+      })
+      expect(await store.startImageUpload('recipe-1', { kind: 'step', stepId })).toEqual({
+        outcome: 'ok',
+        uploadUrl: `memory://uploads/recipes/lamb-ragu/step-${stepId}?expiresIn=${15 * 60}`,
+      })
+    })
+
+    it('holds the Slug Lock for 5 minutes past the URL expiry, so an upload started at the last moment can still be processed', async () => {
+      const { store, clock } = clocked(row({ imageStatus: {} }))
+      await store.startImageUpload('recipe-1', cover)
+
+      clock.now = secondsAfter(20 * 60 - 1)
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({ outcome: 'slug_locked' })
+
+      clock.now = secondsAfter(20 * 60)
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ slug: 'lamb-shoulder-ragu' }),
+      })
+    })
+
+    it('returns step_not_found for a step the recipe does not have', async () => {
+      const { store } = clocked(draft({ steps: [{ stepId }] }))
+
+      expect(await store.startImageUpload('recipe-1', { kind: 'step', stepId: 'b0000000-0000-4000-8000-000000000002' })).toEqual({
+        outcome: 'step_not_found',
+      })
+    })
+
+    it.each([
+      ['a missing recipe', []],
+      ['an expired Draft', [expiredDraft()]],
+      ['a recipe with no slug', [draft({ slug: undefined })]],
+    ])('returns not_found for %s', async (_, rows) => {
+      expect(await clocked(...rows).store.startImageUpload('recipe-1', cover)).toEqual({ outcome: 'not_found' })
+    })
+
+    it('returns conflict when the slug changed between the read and the commit', async () => {
+      const persistence = createInMemoryRecipePersistence([draft({ slug: 'lamb-stew' })])
+      const stale = createInMemoryRecipePersistence([draft()])
+      const store = createRecipeStore({ persistence: { ...persistence, getById: stale.getById }, clock: () => NOW })
+
+      expect(await store.startImageUpload('recipe-1', cover)).toEqual({ outcome: 'conflict' })
+    })
+  })
+
+  describe('marking an image processed', () => {
+    it('stamps the image and releases the upload, leaving the processed image to hold the Slug Lock', async () => {
+      const { store } = clocked(draft({ coverImage: { alt: 'cover' }, imageStatus: {} }))
+      await store.startImageUpload('recipe-1', cover)
+
+      expect(await store.markImageProcessed(coverImageOf('lamb-ragu'))).toEqual({ outcome: 'ok' })
+
+      expect(await store.getById('recipe-1')).toEqual({
+        outcome: 'ok',
+        recipe: expect.objectContaining({ coverImage: { alt: 'cover', processedAt: NOW.getTime() } }),
+      })
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual({ outcome: 'slug_locked' })
+    })
+
+    it('clears the in-progress entry, so a dropped image no longer holds the Slug Lock', async () => {
+      const { store } = clocked(draft({ coverImage: { alt: 'cover' }, imageStatus: {} }))
+      await store.startImageUpload('recipe-1', cover)
+      await store.markImageProcessed(coverImageOf('lamb-ragu'))
+      await store.patch('recipe-1', { coverImage: null })
+
+      expect(await store.patch('recipe-1', { slug: 'lamb-shoulder-ragu' })).toEqual(expect.objectContaining({ outcome: 'ok' }))
+    })
+
+    it('stamps a row created before imageStatus existed', async () => {
+      const { store } = clocked(draft({ steps: [{ stepId, image: { alt: 'step' } }] }))
+
+      expect(await store.markImageProcessed(stepImageOf('lamb-ragu', stepId))).toEqual({ outcome: 'ok' })
+      const result = await store.getById('recipe-1')
+      expect(result.outcome === 'ok' && result.recipe.steps?.[0].image).toEqual({ alt: 'step', processedAt: NOW.getTime() })
+    })
+
+    it.each([
+      ['no recipe holds the slug', []],
+      ['only an expired Draft holds the slug', [expiredDraft()]],
+    ])('returns not_found when %s', async (_, rows) => {
+      expect(await clocked(...rows).store.markImageProcessed(coverImageOf('lamb-ragu'))).toEqual({ outcome: 'not_found' })
+    })
+  })
+})

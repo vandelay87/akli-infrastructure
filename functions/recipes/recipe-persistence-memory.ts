@@ -1,9 +1,10 @@
-import type { RecipeImage } from './recipe-image'
+import { uploadKey, type RecipeImage } from './recipe-image'
 import { applyChange, commitFailure, holds, recipeFromRow, tagsOf, type RecipePersistence, type RecipeRow, type RecipeStatus } from './recipe-persistence'
 
 const newestFirst = (a: RecipeRow, b: RecipeRow): number => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''))
 
 export interface InMemoryRecipePersistence extends RecipePersistence {
+  readonly rows: ReadonlyMap<string, RecipeRow>
   readonly slugsWithImagesRemoved: readonly string[]
   readonly deletedImages: readonly RecipeImage[]
 }
@@ -16,6 +17,7 @@ export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = [])
   const where = (match: (row: RecipeRow) => boolean): RecipeRow[] => [...rows.values()].filter(match)
 
   return {
+    rows,
     slugsWithImagesRemoved,
     deletedImages,
 
@@ -56,6 +58,10 @@ export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = [])
 
     async deleteImages(images) {
       deletedImages.push(...images)
+    },
+
+    async presignUpload(image, expiresInSeconds) {
+      return `memory://${uploadKey(image)}?expiresIn=${expiresInSeconds}`
     },
 
     async removeImagesOf(slug) {

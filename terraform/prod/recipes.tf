@@ -265,8 +265,9 @@ module "recipes_image_handler" {
         Resource = "${aws_s3_bucket.recipe_images.arn}/*"
       },
       {
+        # Reads the recipe and records the upload in progress.
         Effect   = "Allow"
-        Action   = "dynamodb:GetItem"
+        Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.recipes.arn
       },
     ]
@@ -291,15 +292,15 @@ module "recipes_image_resizer" {
     Version = "2012-10-17"
     Statement = [
       {
-        # Reads the upload, writes the variants, deletes the upload.
+        # Reads the upload, writes the variants, deletes the upload (and the variants when the recipe is gone).
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource = "${aws_s3_bucket.recipe_images.arn}/*"
       },
       {
-        # The table itself, not its indexes: UpdateItem can't target one.
+        # Reads the recipe holding the slug and stamps the processed image.
         Effect   = "Allow"
-        Action   = "dynamodb:UpdateItem"
+        Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.recipes.arn
       },
       {
