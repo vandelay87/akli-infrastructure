@@ -1,7 +1,4 @@
-/**
- * Fixed-window rate limits for Leaderboard writes. Each key (a Player ID or
- * an IP) gets a counter per window, so a new window starts from zero.
- */
+/** Fixed-window rate limits for Leaderboard writes, keyed by a Player ID or an IP. */
 
 export interface Limit {
   /** Requests allowed per window. */
@@ -20,11 +17,10 @@ export interface RateLimiter {
   take(key: string, limit: Limit, nowMs: number): Promise<Allowance>
 }
 
-/** The window `nowMs` falls in, and what to answer when it is used up. */
+/** The window `nowMs` falls in, and how many whole seconds are left of it. */
 export function windowOf(limit: Limit, nowMs: number) {
   const windowMs = limit.windowSeconds * 1000
   const start = Math.floor(nowMs / windowMs) * windowMs
   const end = start + windowMs
-  const refused: Allowance = { allowed: false, retryAfterSeconds: Math.ceil((end - nowMs) / 1000) }
-  return { windowMs, start, end, refused }
+  return { windowMs, start, end, secondsLeft: Math.ceil((end - nowMs) / 1000) }
 }

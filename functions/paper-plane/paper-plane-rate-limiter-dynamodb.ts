@@ -18,10 +18,7 @@ export interface DynamoRateLimiterConfig {
   tableName: string
 }
 
-/**
- * Each key's count for a window is its own item, so a new window starts from
- * zero. DynamoDB's TTL clears the items of past windows.
- */
+/** Each key's count for a window is its own item, which DynamoDB's TTL clears once the window is past. */
 export function createDynamoRateLimiter({ client, tableName }: DynamoRateLimiterConfig): RateLimiter {
   return {
     async take(key, limit, nowMs) {
@@ -42,7 +39,7 @@ export function createDynamoRateLimiter({ client, tableName }: DynamoRateLimiter
         }))
         return { allowed: true }
       } catch (error) {
-        if (error instanceof ConditionalCheckFailedException) return window.refused
+        if (error instanceof ConditionalCheckFailedException) return { allowed: false, retryAfterSeconds: window.secondsLeft }
         throw error
       }
     },

@@ -38,8 +38,8 @@ export interface TerraformIndex {
 }
 
 /**
- * A DynamoDB table's key, attributes and indexes as a Terraform file declares
- * them, for checking an adapter's schema constant. Test support only.
+ * A DynamoDB table's key, attributes, indexes and TTL attribute as a
+ * Terraform file declares them, for checking an adapter's schema constant. Test support only.
  */
 export function terraformTable(path: string, resource: string) {
   const table = block(readFileSync(path, 'utf8'), new RegExp(`resource "aws_dynamodb_table" "${resource}"`))

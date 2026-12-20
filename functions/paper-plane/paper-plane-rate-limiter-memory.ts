@@ -10,7 +10,7 @@ export function createInMemoryRateLimiter(): RateLimiter {
       const window = windowOf(limit, nowMs)
       const counter = `${key}#${window.start}`
       const count = counts.get(counter) ?? 0
-      if (count >= limit.max) return window.refused
+      if (count >= limit.max) return { allowed: false, retryAfterSeconds: window.secondsLeft }
       counts.set(counter, count + 1)
       return { allowed: true }
     },
