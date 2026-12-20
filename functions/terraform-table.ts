@@ -43,8 +43,10 @@ export interface TerraformIndex {
  */
 export function terraformTable(path: string, resource: string) {
   const table = block(readFileSync(path, 'utf8'), new RegExp(`resource "aws_dynamodb_table" "${resource}"`))
+  const ttl = nestedBlocks(table, 'ttl').find((definition) => /enabled\s*=\s*true/.test(definition))
   return {
     hashKey: attribute(table, 'hash_key'),
+    ttlAttribute: ttl && attribute(ttl, 'attribute_name'),
     attributes: Object.fromEntries(nestedBlocks(table, 'attribute').map((definition) => [attribute(definition, 'name'), attribute(definition, 'type')])),
     indexes: nestedBlocks(table, 'global_secondary_index').map((index): TerraformIndex => {
       const keys = nestedBlocks(index, 'key_schema')
