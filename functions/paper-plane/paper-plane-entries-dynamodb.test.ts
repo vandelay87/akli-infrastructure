@@ -70,17 +70,13 @@ describe('DynamoDB entries store', () => {
     })
   })
 
-  describe('reading an Entry stored before release heights and Entry IDs existed', () => {
+  describe('reading an Entry stored before release heights existed', () => {
     const old = { playerId: 'old', board: 'all', distance: 30, throw: { angle: 10, power: 60 }, updatedAt: '2026-01-01T00:00:00.000Z' }
 
-    it('reads its throw as from the shoulder and gives it an Entry ID', async () => {
+    it('reads its throw as from the shoulder', async () => {
       ddbMock.on(GetCommand).resolves({ Item: old })
-      ddbMock.on(UpdateCommand).resolves({ Attributes: { entryId: 'minted' } })
 
-      expect(await store().getEntry('old')).toMatchObject({
-        entryId: 'minted',
-        throw: { angle: 10, power: 60, releaseHeight: SHOULDER_HEIGHT },
-      })
+      expect((await store().getEntry('old'))?.throw).toEqual({ angle: 10, power: 60, releaseHeight: SHOULDER_HEIGHT })
     })
 
     it('reads its throw as from the shoulder when Rescore scans it', async () => {

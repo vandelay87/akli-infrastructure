@@ -35,7 +35,7 @@ function isCurrent(entry: StoredEntry, rescored: Rescored): boolean {
   )
 }
 
-/** How many times one entry is read again after a player writes to it mid-rescore. */
+/** How many times one Entry is read again after a Player writes to it mid-Rescore. */
 const MAX_ATTEMPTS = 5
 
 export function createRescore(store: EntriesStore) {
@@ -51,7 +51,7 @@ export function createRescore(store: EntriesStore) {
       if (isCurrent(entry, rescored) || (await store.rewriteRescored(entry, rescored))) return
       entry = await store.getEntry(entry.playerId)
     }
-    if (entry) throw new Error(`Could not rescore the entry of player ${entry.playerId}: it kept changing`)
+    if (entry) throw new Error(`Could not rescore the Entry of Player ${entry.playerId}: it kept changing`)
   }
 
   async function rescoreAll(): Promise<void> {
@@ -72,5 +72,5 @@ const production = createRescore(
 
 export const handler = production.rescoreAll
 
-/** The submit handler's way in until it moves onto the entries store. Rescore never reads the Entry ID. */
+/** The submit handler's way in until it moves onto the entries store. */
 export const rescoreEntry = (read: LegacyStoredEntry): Promise<void> => production.rescoreEntry(read as StoredEntry)

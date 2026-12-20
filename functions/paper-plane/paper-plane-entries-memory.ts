@@ -11,7 +11,7 @@ export interface InMemoryEntriesStore extends EntriesStore {
   readonly entries: ReadonlyMap<string, StoredEntry>
 }
 
-export interface InMemoryEntriesOptions {
+export interface InMemoryEntriesConfig {
   entries?: readonly StoredEntry[]
   newEntryId?: () => string
   /** How many Entries each `allEntries` page holds. */
@@ -23,7 +23,7 @@ export function createInMemoryEntriesStore({
   entries: seed = [],
   newEntryId = randomUUID,
   pageSize = 100,
-}: InMemoryEntriesOptions = {}): InMemoryEntriesStore {
+}: InMemoryEntriesConfig = {}): InMemoryEntriesStore {
   const entries = new Map(seed.map((entry) => [entry.playerId, structuredClone(entry)]))
 
   return {

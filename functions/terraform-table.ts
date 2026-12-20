@@ -1,11 +1,5 @@
 import { readFileSync } from 'node:fs'
 
-/**
- * Reads a DynamoDB table's key, attributes and indexes out of a Terraform
- * file, so tests can check an adapter's schema constant against the table it
- * runs on. Test support only: no function bundles it.
- */
-
 function block(source: string, header: RegExp): string {
   const start = source.search(header)
   if (start < 0) throw new Error(`No block matching ${header}`)
@@ -43,6 +37,10 @@ export interface TerraformIndex {
   nonKeyAttributes?: string[]
 }
 
+/**
+ * A DynamoDB table's key, attributes and indexes as a Terraform file declares
+ * them, for checking an adapter's schema constant. Test support only.
+ */
 export function terraformTable(path: string, resource: string) {
   const table = block(readFileSync(path, 'utf8'), new RegExp(`resource "aws_dynamodb_table" "${resource}"`))
   return {

@@ -35,7 +35,7 @@ export const ENTRIES_TABLE_SCHEMA = {
 
 const { indexes } = ENTRIES_TABLE_SCHEMA
 
-export interface DynamoEntriesOptions {
+export interface DynamoEntriesConfig {
   client: DynamoDBDocumentClient
   tableName: string
   newEntryId?: () => string
@@ -59,7 +59,7 @@ function withReleaseHeight(item: StoredEntry): StoredEntry {
   return { ...item, throw: { ...item.throw, releaseHeight: item.throw.releaseHeight ?? SHOULDER_HEIGHT } }
 }
 
-export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize }: DynamoEntriesOptions): EntriesStore {
+export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize }: DynamoEntriesConfig): EntriesStore {
   /**
    * Gives an Entry stored before Entry IDs existed a new one, keeping any it
    * already has. Returns the Entry's ID, or undefined when it has no Entry.
@@ -133,9 +133,7 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
     async getEntry(playerId) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: { playerId } }))
       const item = result.Item as StoredEntry | undefined
-      if (!item) return undefined
-      const entryId = item.entryId ?? (await assignEntryId(playerId))
-      return entryId ? withReleaseHeight({ ...item, entryId }) : undefined
+      return item && withReleaseHeight(item)
     },
 
     async rankOf(distance) {

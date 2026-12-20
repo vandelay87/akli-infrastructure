@@ -3,7 +3,7 @@ import type { Design, Silhouette, Throw } from '@akli-dev/paper-plane'
 /** An Entry as stored. The design and throw never leave the server. */
 export interface StoredEntry {
   playerId: string
-  /** The public ID that read endpoints name the Entry by, since the Player ID authorises submit and rename. */
+  /** The public ID that read endpoints name the Entry by. */
   entryId: string
   board: string
   displayName: string
@@ -66,5 +66,5 @@ export interface EntriesStore {
   rewriteRescored(seen: StoredEntry, rescored: Rescored): Promise<boolean>
 }
 
-/** Every Entry shares this `board` value, so the by-distance index holds the whole Leaderboard in one partition. */
+/** The `board` value every Entry shares: the by-distance index's one partition. */
 export const BOARD = 'all'
