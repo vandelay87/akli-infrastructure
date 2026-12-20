@@ -77,8 +77,8 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 | Command | Description |
 |---------|-------------|
 | `pnpm build` | Bundle each function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64; `sharp`'s linux-arm64 binary goes in the resizer's zip) |
-| `pnpm test` | Run the Jest tests (handlers, the build, scripts). Needs no Docker |
-| `pnpm test:contract` | Run the recipe persistence contract suite against both adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
+| `pnpm test` | Run the Jest tests (handlers, the build, scripts, and each contract suite against its in-memory adapter). Needs no Docker |
+| `pnpm test:contract` | Run the contract suites (recipe persistence, Paper Plane entries store and rate limiter) against their DynamoDB adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
 | `pnpm lint` | Run ESLint |
 | `pnpm typecheck` | Type-check the TypeScript |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
