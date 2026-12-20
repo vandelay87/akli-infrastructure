@@ -111,25 +111,25 @@ export function describeEntriesStoreContract(name: string, setup: EntriesSetup):
       expect(await Promise.all([50, 40, 30, 60].map((distance) => entries.rankOf(distance)))).toEqual([1, 2, 4, 1])
     })
 
-    describe('boardPage', () => {
+    describe('leaderboardSlice', () => {
       it('lists Entries furthest first, with their Entry IDs and public fields', async () => {
         const entries = await store([entry('a', 20), entry('b', 50), entry('c', 30)])
 
-        expect(await entries.boardPage(10)).toEqual([
+        expect(await entries.leaderboardSlice(10)).toEqual([
           { playerId: 'b', entryId: 'entry-b', distance: 50, displayName: 'Pilot b', silhouette },
           { playerId: 'c', entryId: 'entry-c', distance: 30, displayName: 'Pilot c', silhouette },
           { playerId: 'a', entryId: 'entry-a', distance: 20, displayName: 'Pilot a', silhouette },
         ])
       })
 
-      it('continues across a page boundary, through ties, without repeating or missing an Entry', async () => {
+      it('continues from one slice to the next, through ties, without repeating or missing an Entry', async () => {
         const entries = await store([entry('a', 50), entry('b', 40), entry('c', 40), entry('d', 40), entry('e', 10)])
 
-        const first = await entries.boardPage(2)
+        const first = await entries.leaderboardSlice(2)
         const last = first[first.length - 1]
-        const second = await entries.boardPage(2, { playerId: last.playerId, distance: last.distance })
+        const second = await entries.leaderboardSlice(2, { playerId: last.playerId, distance: last.distance })
         const end = second[second.length - 1]
-        const third = await entries.boardPage(2, { playerId: end.playerId, distance: end.distance })
+        const third = await entries.leaderboardSlice(2, { playerId: end.playerId, distance: end.distance })
         const rows = [...first, ...second, ...third]
 
         expect(rows.map((row) => row.distance)).toEqual([50, 40, 40, 40, 10])

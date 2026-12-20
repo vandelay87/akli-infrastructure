@@ -6,7 +6,7 @@ All of the work is in this repo. The paper-plane game repo needs no changes, and
 
 ## Problem Statement
 
-The entries store already has a good interface: `putIfBest`, `rankOf`, `boardPage` and the rest say what the Leaderboard needs, not how DynamoDB does it. But it reads its table name and builds its client from the environment when the module is imported, so nothing can hand it a different table or a fake. That has three costs:
+The entries store already has a good interface: `putIfBest`, `rankOf`, `leaderboardSlice` and the rest say what the Leaderboard needs, not how DynamoDB does it. But it reads its table name and builds its client from the environment when the module is imported, so nothing can hand it a different table or a fake. That has three costs:
 
 - **The moderation script copies store logic.** It can't call the store, because the store would read the Lambda's environment. So it has its own hard-coded table name, its own copy of the rename, and a delete the store doesn't have at all.
 - **Three test files each hand-write a partial fake table** behind a mocked SDK client: the handler test, the Rescore test and the moderation test. Each fake honours only the conditions its author thought of. The handler test's fake ignores `putIfBest`'s condition entirely, so no handler test can show that a shorter throw leaves a Player's Best in place.
@@ -37,7 +37,7 @@ A one-off **backfill script** gives every stored Entry an Entry ID and a release
 9. As the owner, I want every stored Entry to have an Entry ID and a release height, so that the store no longer needs fixes for old Entries.
 10. As the owner, I want the backfill safe to run while Players are submitting and while a Rescore is running, so that I don't have to take the game down to run it.
 11. As the owner, I want the backfill safe to run twice, so that a failure partway through just means running it again.
-12. As the owner, I want a Leaderboard page to come back with each Entry's public Entry ID, so that callers don't have to look the IDs up separately.
+12. As the owner, I want a Leaderboard slice to come back with each Entry's public Entry ID, so that callers don't have to look the IDs up separately.
 13. As a Player, I want the Leaderboard, my Rank, my Entry and the replay of any Entry to behave exactly as they do today, so that this change is invisible to me.
 14. As a Player, I want my Best kept when I submit a shorter throw, as today.
 15. As a Player, I want my rename and my submissions rate-limited as they are today, no more and no less.
@@ -50,14 +50,14 @@ A one-off **backfill script** gives every stored Entry an Entry ID and a release
   - `putIfBest`: writes the Entry only if the Player has none yet or this throw went further. Returns whether it was written. A new Entry gets an Entry ID.
   - `getEntry`: the Player's Entry, or none.
   - `rankOf`: 1 plus the number of Entries strictly further than a distance.
-  - `boardPage`: up to a limit of Entries, furthest first, starting after a given Entry. Each row carries its Entry ID, display name, distance and silhouette.
+  - `leaderboardSlice`: up to a limit of Entries, furthest first, starting after a given Entry. Each row carries its Entry ID, display name, distance and silhouette.
   - `playerIdOfEntry`: the Player behind a public Entry ID, or none.
   - `allEntries`: every Entry, a page at a time, for Rescore.
   - `rename`: sets an Entry's display name and update time. Returns false when the Player has no Entry.
   - `deleteEntry`: removes the Player's Entry and returns it, or returns none when there was nothing to delete. This is new, for Moderation.
   - `rewriteRescored`: rewrites an Entry's distance, silhouette and simulation version only if the Entry hasn't changed since it was read. Returns whether it was written.
 - **`entryIdOf` and `entryIdsOf` leave the interface.** Every stored Entry carries its Entry ID after the backfill, so the stored entry type makes it required.
-- **The `by-distance` index projection doesn't change.** It doesn't hold the Entry ID, and changing a projection rebuilds the index, which takes the Leaderboard down while it rebuilds. Instead, the DynamoDB adapter's `boardPage` batch-gets the Entry IDs for the page itself, including retrying unprocessed keys. The in-memory adapter just reads them.
+- **The `by-distance` index projection doesn't change.** It doesn't hold the Entry ID, and changing a projection rebuilds the index, which takes the Leaderboard down while it rebuilds. Instead, the DynamoDB adapter's `leaderboardSlice` batch-gets the Entry IDs for the slice itself, including retrying unprocessed keys. The in-memory adapter just reads them.
 - **Display names are checked by the caller.** `rename` stores the name it is given. The handler and the moderation script each check the name first, as the handler does today.
 - **The DynamoDB adapter** is built by a factory given its document client, its table name and an Entry ID generator (random UUIDs by default). It reads no environment variables. Its write conditions are the ones the store uses today.
 - **The in-memory adapter** keeps Entries in a map. It orders the Leaderboard furthest first, breaks ties in a fixed order, as DynamoDB does, and pages from a given Entry. It is given an Entry ID generator, so tests can predict IDs. It keeps a best-only write, tied Ranks, the rename and delete preconditions and the Rescore precondition exactly as the DynamoDB adapter does.
@@ -74,7 +74,7 @@ A one-off **backfill script** gives every stored Entry an Entry ID and a release
 - **The handler** is built by a factory given the entries store, the rate limiter, the origin check (whether a request came through CloudFront) and a clock. The exported Lambda handler reads the environment once and builds the DynamoDB adapters.
 - **The origin check becomes a dependency without its own adapter.** Handler tests pass a stub. Only the origin module's own test mocks Secrets Manager.
 - **Rescore** is built by a factory given the entries store. The exported Lambda handler builds the DynamoDB adapter. The retry logic, which reads an Entry again after a Player's change and gives up after five attempts, is unchanged.
-- **The Leaderboard module** (cursors, paging and tied Ranks across pages) is given the entries store. It takes Entry IDs straight from `boardPage`.
+- **The Leaderboard module** (cursors, paging and tied Ranks across pages) is given the entries store. It takes Entry IDs straight from `leaderboardSlice`.
 - **The moderation script** builds the DynamoDB adapter for `paper-plane-entries` in `eu-west-2` and calls `deleteEntry` and `rename`. Its command-line behaviour, messages and exit codes are unchanged.
 
 ### Backfill
@@ -99,7 +99,7 @@ A test states a Leaderboard rule or an HTTP behaviour someone would notice ("a s
 - **Contract suites:** one shared suite runs against both entries adapters. It covers:
   - A first throw is written, a further throw replaces the Best, and a shorter or equal throw doesn't.
   - Entries at the same distance share a Rank.
-  - A Leaderboard page continues correctly across a page boundary and carries Entry IDs.
+  - A Leaderboard slice continues correctly into the next and carries Entry IDs.
   - An Entry ID finds its Player, and an unknown one finds none.
   - Rename and delete of a Player with no Entry return false and none.
   - `rewriteRescored` fails once the Entry has changed since it was read.
@@ -110,7 +110,7 @@ A test states a Leaderboard rule or an HTTP behaviour someone would notice ("a s
 - **Handler:** tests cover routing, request checks, rate limits, origin trust and the mapping from store results to HTTP. They run against the in-memory entries adapter, the in-memory rate limiter and a stubbed origin check. They replace the hand-written table and counter fakes.
 - **Rescore:** tests run against the in-memory entries adapter. To simulate a Player's change landing mid-Rescore, a test wraps the adapter so the Player writes just before a Rescore write.
 - **Moderation script:** tests run against the in-memory entries adapter and keep the existing cases.
-- **Adapter unit tests:** anything only the DynamoDB adapter does, such as retrying unprocessed keys in the batch-get for `boardPage`, is tested with `aws-sdk-client-mock`.
+- **Adapter unit tests:** anything only the DynamoDB adapter does, such as retrying unprocessed keys in the batch-get for `leaderboardSlice`, is tested with `aws-sdk-client-mock`.
 - **Backfill script:** tested in the scripts tests with a mocked client. It covers paging through the whole table, setting only missing fields, and leaving the update time alone.
 
 Prior art: the recipe persistence contract suite and its in-memory and DynamoDB runs, and `recipe-handler.test.ts` building its handler from the in-memory adapter.

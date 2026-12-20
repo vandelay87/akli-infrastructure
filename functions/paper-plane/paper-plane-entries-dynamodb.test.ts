@@ -41,7 +41,7 @@ describe('DynamoDB entries store', () => {
   const silhouette = { wing: [] }
   const indexRow = (playerId: string, distance: number) => ({ board: 'all', playerId, distance, displayName: `Pilot ${playerId}`, silhouette })
 
-  describe('boardPage', () => {
+  describe('leaderboardSlice', () => {
     it('asks again for Entry IDs DynamoDB left unprocessed', async () => {
       ddbMock.on(QueryCommand).resolves({ Items: [indexRow('a', 30), indexRow('b', 20)] })
       ddbMock
@@ -52,7 +52,7 @@ describe('DynamoDB entries store', () => {
         })
         .resolvesOnce({ Responses: { 'paper-plane-entries': [{ playerId: 'b', entryId: 'entry-b' }] } })
 
-      const rows = await store().boardPage(10)
+      const rows = await store().leaderboardSlice(10)
 
       expect(rows.map((row) => row.entryId)).toEqual(['entry-a', 'entry-b'])
       expect(ddbMock.commandCalls(BatchGetCommand)[1].args[0].input.RequestItems?.['paper-plane-entries'].Keys).toEqual([{ playerId: 'b' }])
@@ -66,7 +66,7 @@ describe('DynamoDB entries store', () => {
         .on(UpdateCommand, { Key: { playerId: 'gone' } })
         .rejects(new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} }))
 
-      expect(await store().boardPage(10)).toEqual([{ playerId: 'old', entryId: 'minted', distance: 30, displayName: 'Pilot old', silhouette }])
+      expect(await store().leaderboardSlice(10)).toEqual([{ playerId: 'old', entryId: 'minted', distance: 30, displayName: 'Pilot old', silhouette }])
     })
   })
 

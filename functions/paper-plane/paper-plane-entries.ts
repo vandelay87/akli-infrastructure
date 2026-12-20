@@ -28,7 +28,7 @@ export interface NewBest {
 }
 
 /** One Leaderboard row: public fields, plus the Player ID for paging. */
-export interface BoardRow {
+export interface LeaderboardRow {
   playerId: string
   entryId: string
   distance: number
@@ -36,8 +36,8 @@ export interface BoardRow {
   silhouette: Silhouette
 }
 
-/** Where a Leaderboard page starts: just after this Player's Entry at this distance. */
-export interface PageStart {
+/** Where a Leaderboard slice starts: just after this Player's Entry at this distance. */
+export interface SliceStart {
   playerId: string
   distance: number
 }
@@ -56,7 +56,7 @@ export interface EntriesStore {
   /** 1 plus the number of Entries strictly further than `distance`, so ties share a Rank. */
   rankOf(distance: number): Promise<number>
   /** Up to `limit` Entries, furthest first, starting just after `after` if given. */
-  boardPage(limit: number, after?: PageStart): Promise<BoardRow[]>
+  leaderboardSlice(limit: number, after?: SliceStart): Promise<LeaderboardRow[]>
   playerIdOfEntry(entryId: string): Promise<string | undefined>
   /** Every Entry, a page at a time. */
   allEntries(): AsyncIterable<StoredEntry[]>

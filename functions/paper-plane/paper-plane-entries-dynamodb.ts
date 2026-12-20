@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { SHOULDER_HEIGHT } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
 import { BatchGetCommand, GetCommand, QueryCommand, ScanCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
-import type { BoardRow, EntriesStore, StoredEntry } from './paper-plane-entries'
+import type { LeaderboardRow, EntriesStore, StoredEntry } from './paper-plane-entries'
 import { BOARD } from './paper-plane-entries'
 
 export interface TableIndex {
@@ -155,7 +155,7 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
       return further + 1
     },
 
-    async boardPage(limit, after) {
+    async leaderboardSlice(limit, after) {
       const result = await client.send(new QueryCommand({
         TableName: tableName,
         IndexName: indexes.distance.name,
@@ -166,7 +166,7 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
         Limit: limit,
         ExclusiveStartKey: after && { board: BOARD, distance: after.distance, playerId: after.playerId },
       }))
-      const rows = (result.Items ?? []) as Omit<BoardRow, 'entryId'>[]
+      const rows = (result.Items ?? []) as Omit<LeaderboardRow, 'entryId'>[]
       const entryIds = await entryIdsOf(rows.map((row) => row.playerId))
       return rows.flatMap(({ playerId, distance, displayName, silhouette }) => {
         const entryId = entryIds.get(playerId)

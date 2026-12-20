@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { EntriesStore, PageStart, StoredEntry } from './paper-plane-entries'
+import type { EntriesStore, SliceStart, StoredEntry } from './paper-plane-entries'
 import { BOARD } from './paper-plane-entries'
 
 /** Furthest first, ties in reverse Player ID order, as a descending query of the by-distance index returns them. */
-function furthestFirst(a: PageStart, b: PageStart): number {
+function furthestFirst(a: SliceStart, b: SliceStart): number {
   return b.distance - a.distance || (a.playerId < b.playerId ? 1 : a.playerId > b.playerId ? -1 : 0)
 }
 
@@ -51,7 +51,7 @@ export function createInMemoryEntriesStore({
       return [...entries.values()].filter((entry) => entry.distance > distance).length + 1
     },
 
-    async boardPage(limit, after) {
+    async leaderboardSlice(limit, after) {
       return [...entries.values()]
         .sort(furthestFirst)
         .filter((entry) => !after || furthestFirst(entry, after) > 0)
