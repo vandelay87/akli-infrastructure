@@ -1,16 +1,7 @@
 import { CALM_CONDITIONS, deriveSilhouette, SIMULATION_VERSION, simulateFlight } from '@akli-dev/paper-plane'
-import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { DynamoDBDocumentClient, GetCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
-import { mockClient } from 'aws-sdk-client-mock'
-
-const ddbMock = mockClient(DynamoDBDocumentClient)
-
-process.env.TABLE_NAME = 'test-paper-plane-entries'
-
-// Import handler after mock setup
-import { handler } from './paper-plane-rescore'
-
-type Item = Record<string, unknown>
+import type { EntriesStore, StoredEntry } from './paper-plane-entries'
+import { createInMemoryEntriesStore } from './paper-plane-entries-memory'
+import { createRescore } from './paper-plane-rescore'
 
 // A rectangular half-wing: 100 mm out from the body, 80 mm chord.
 const design = {
@@ -27,7 +18,7 @@ const design = {
 
 const thrown = { angle: 10, power: 60, releaseHeight: 140 }
 
-function entry(playerId: string, overrides: Item = {}): Item {
+function entry(playerId: string, overrides: Partial<StoredEntry> = {}): StoredEntry {
   return {
     playerId,
     entryId: `entry-${playerId}`,
@@ -44,107 +35,97 @@ function entry(playerId: string, overrides: Item = {}): Item {
   }
 }
 
-/**
- * An in-memory entries table behind the mocked document client: scans come
- * back `pageSize` items at a time, and updates apply their SET values when
- * their `updatedAt` condition holds. `beforeUpdate` stands in for a player
- * writing to the table just before each rescore write lands.
- */
-function fakeTable(items: Item[], { pageSize = 100, beforeUpdate = (_table: Map<string, Item>) => {} } = {}) {
-  const table = new Map(items.map((item) => [item.playerId as string, structuredClone(item)]))
+/** Counts the Rescore writes that land, so a run that changes nothing can show it. */
+function countingWrites(store: EntriesStore) {
   const writes: string[] = []
-
-  ddbMock.on(ScanCommand).callsFake((input: { ExclusiveStartKey?: { playerId: string } }) => {
-    const keys = [...table.keys()].sort()
-    const start = input.ExclusiveStartKey ? keys.indexOf(input.ExclusiveStartKey.playerId) + 1 : 0
-    const page = keys.slice(start, start + pageSize)
-    const more = start + pageSize < keys.length
-    return {
-      Items: page.map((key) => structuredClone(table.get(key))),
-      ...(more ? { LastEvaluatedKey: { playerId: page[page.length - 1] } } : {}),
-    }
-  })
-
-  ddbMock.on(GetCommand).callsFake((input: { Key: { playerId: string } }) => ({
-    Item: structuredClone(table.get(input.Key.playerId)),
-  }))
-
-  ddbMock.on(UpdateCommand).callsFake((input: {
-    Key: { playerId: string }
-    ExpressionAttributeValues: Record<string, unknown>
-  }) => {
-    beforeUpdate(table)
-    const { ':updatedAt': updatedAt, ...values } = input.ExpressionAttributeValues
-    const stored = table.get(input.Key.playerId)
-    if (!stored || stored.updatedAt !== updatedAt) {
-      throw new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} })
-    }
-    for (const [name, value] of Object.entries(values)) stored[name.slice(1)] = structuredClone(value)
-    writes.push(input.Key.playerId)
-    return {}
-  })
-
-  return { table, writes }
+  const counted: EntriesStore = {
+    ...store,
+    async rewriteRescored(seen, rescored) {
+      const written = await store.rewriteRescored(seen, rescored)
+      if (written) writes.push(seen.playerId)
+      return written
+    },
+  }
+  return { store: counted, writes }
 }
 
-beforeEach(() => {
-  ddbMock.reset()
-})
-
 describe('paper-plane rescore', () => {
-  it('re-flies an entry under the current physics and rewrites its distance, silhouette and simulation version', async () => {
-    const { table } = fakeTable([entry('a')])
+  it('re-flies an Entry under the current physics and rewrites its distance, silhouette and simulation version', async () => {
+    const entries = createInMemoryEntriesStore({ entries: [entry('a')] })
 
-    await handler()
+    await createRescore(entries).rescoreAll()
 
-    const rescored = table.get('a')
-    expect(rescored?.distance).toBe(simulateFlight(design, thrown, CALM_CONDITIONS).distance)
-    expect(rescored?.silhouette).toEqual(deriveSilhouette(design))
-    expect(rescored?.simulationVersion).toBe(SIMULATION_VERSION)
+    expect(entries.entries.get('a')).toMatchObject({
+      distance: simulateFlight(design, thrown, CALM_CONDITIONS).distance,
+      silhouette: deriveSilhouette(design),
+      simulationVersion: SIMULATION_VERSION,
+    })
   })
 
-  it('is idempotent: a second run leaves the table as the first left it, writing nothing', async () => {
-    const { table, writes } = fakeTable([
-      entry('a'),
-      entry('b', { throw: { angle: 20, power: 90, releaseHeight: 180 } }),
-      entry('c', { simulationVersion: SIMULATION_VERSION }),
-    ])
+  it('is idempotent: a second run leaves every Entry as the first left it, writing nothing', async () => {
+    const entries = createInMemoryEntriesStore({
+      entries: [
+        entry('a'),
+        entry('b', { throw: { angle: 20, power: 90, releaseHeight: 180 } }),
+        entry('c', { simulationVersion: SIMULATION_VERSION }),
+      ],
+    })
+    await createRescore(entries).rescoreAll()
+    const afterFirst = structuredClone([...entries.entries.entries()])
+    const { store, writes } = countingWrites(entries)
 
-    await handler()
-    const afterFirst = structuredClone([...table.entries()])
-    writes.length = 0
+    await createRescore(store).rescoreAll()
 
-    await handler()
-
-    expect([...table.entries()]).toEqual(afterFirst)
+    expect([...entries.entries.entries()]).toEqual(afterFirst)
     expect(writes).toEqual([])
   })
 
-  it('rescores every entry when there are more than one scan page holds', async () => {
+  it('rescores every Entry when there are more than one page holds', async () => {
     const playerIds = Array.from({ length: 25 }, (_, i) => `p${String(i).padStart(2, '0')}`)
-    const { table } = fakeTable(playerIds.map((id) => entry(id)), { pageSize: 10 })
+    const entries = createInMemoryEntriesStore({ entries: playerIds.map((id) => entry(id)), pageSize: 10 })
 
-    await handler()
+    await createRescore(entries).rescoreAll()
 
-    expect([...table.values()].map((item) => item.simulationVersion)).toEqual(playerIds.map(() => SIMULATION_VERSION))
+    expect([...entries.entries.values()].map((stored) => stored.simulationVersion)).toEqual(playerIds.map(() => SIMULATION_VERSION))
   })
 
-  it('re-reads and still rescores an entry the player renamed after it was scanned', async () => {
+  it("never overwrites a Player's rename that lands mid-Rescore, and still rescores the Entry", async () => {
+    const entries = createInMemoryEntriesStore({ entries: [entry('a')] })
     let renamed = false
-    const { table } = fakeTable([entry('a')], {
-      beforeUpdate: (rows) => {
-        if (renamed) return
-        renamed = true
-        Object.assign(rows.get('a')!, { displayName: 'Renamed', updatedAt: '2026-06-01T00:00:00.000Z' })
+    const renamingFirst: EntriesStore = {
+      ...entries,
+      async rewriteRescored(seen, rescored) {
+        if (!renamed) {
+          renamed = true
+          await entries.rename('a', 'Renamed', '2026-06-01T00:00:00.000Z')
+        }
+        return entries.rewriteRescored(seen, rescored)
       },
-    })
+    }
 
-    await handler()
+    await createRescore(renamingFirst).rescoreAll()
 
-    expect(table.get('a')).toMatchObject({
+    expect(entries.entries.get('a')).toMatchObject({
       displayName: 'Renamed',
+      updatedAt: '2026-06-01T00:00:00.000Z',
       distance: simulateFlight(design, thrown, CALM_CONDITIONS).distance,
       simulationVersion: SIMULATION_VERSION,
     })
+  })
+
+  it('gives up on an Entry its Player keeps changing', async () => {
+    const entries = createInMemoryEntriesStore({ entries: [entry('a')] })
+    let renames = 0
+    const alwaysRenaming: EntriesStore = {
+      ...entries,
+      async rewriteRescored(seen, rescored) {
+        await entries.rename('a', 'Renamed', `2026-06-01T00:00:0${renames++}.000Z`)
+        return entries.rewriteRescored(seen, rescored)
+      },
+    }
+
+    await expect(createRescore(alwaysRenaming).rescoreAll()).rejects.toThrow('kept changing')
+
+    expect(entries.entries.get('a')?.simulationVersion).toBe(SIMULATION_VERSION - 1)
   })
 })
