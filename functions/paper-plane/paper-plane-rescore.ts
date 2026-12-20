@@ -1,7 +1,10 @@
 import type { Silhouette } from '@akli-dev/paper-plane'
 import { CALM_CONDITIONS, deriveSilhouette, SIMULATION_VERSION, simulateFlight } from '@akli-dev/paper-plane'
-import type { Rescored, StoredEntry } from './paper-plane-store'
-import { allEntries, getEntry, rewriteRescored } from './paper-plane-store'
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
+import type { EntriesStore, Rescored, StoredEntry } from './paper-plane-entries'
+import { createDynamoEntriesStore } from './paper-plane-entries-dynamodb'
+import type { StoredEntry as LegacyStoredEntry } from './paper-plane-store'
 
 /**
  * Rescoring: flying entries again under the pinned physics. `terraform apply`
@@ -32,26 +35,42 @@ function isCurrent(entry: StoredEntry, rescored: Rescored): boolean {
   )
 }
 
-/** How many times one entry is read again after a player writes to it mid-rescore. */
+/** How many times one Entry is read again after a Player writes to it mid-Rescore. */
 const MAX_ATTEMPTS = 5
 
-/**
- * Brings one entry onto the pinned physics. A player who writes to it after
- * it was read (a new best or a rename) fails the write, so it is read again
- * and flown again; an entry that has gone meanwhile needs nothing.
- */
-export async function rescoreEntry(read: StoredEntry): Promise<void> {
-  let entry: StoredEntry | undefined = read
-  for (let attempt = 0; entry && attempt < MAX_ATTEMPTS; attempt++) {
-    const rescored = reflown(entry)
-    if (isCurrent(entry, rescored) || (await rewriteRescored(entry, rescored))) return
-    entry = await getEntry(entry.playerId)
+export function createRescore(store: EntriesStore) {
+  /**
+   * Brings one Entry onto the pinned physics. A Player who writes to it after
+   * it was read (a new Best or a rename) fails the write, so it is read again
+   * and flown again; an Entry that has gone meanwhile needs nothing.
+   */
+  async function rescoreEntry(read: StoredEntry): Promise<void> {
+    let entry: StoredEntry | undefined = read
+    for (let attempt = 0; entry && attempt < MAX_ATTEMPTS; attempt++) {
+      const rescored = reflown(entry)
+      if (isCurrent(entry, rescored) || (await store.rewriteRescored(entry, rescored))) return
+      entry = await store.getEntry(entry.playerId)
+    }
+    if (entry) throw new Error(`Could not rescore the Entry of Player ${entry.playerId}: it kept changing`)
   }
-  if (entry) throw new Error(`Could not rescore the entry of player ${entry.playerId}: it kept changing`)
+
+  async function rescoreAll(): Promise<void> {
+    for await (const page of store.allEntries()) {
+      for (const entry of page) await rescoreEntry(entry)
+    }
+  }
+
+  return { rescoreEntry, rescoreAll }
 }
 
-export const handler = async (): Promise<void> => {
-  for await (const page of allEntries()) {
-    for (const entry of page) await rescoreEntry(entry)
-  }
-}
+const production = createRescore(
+  createDynamoEntriesStore({
+    client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    tableName: process.env.TABLE_NAME ?? '',
+  }),
+)
+
+export const handler = production.rescoreAll
+
+/** The submit handler's way in until it moves onto the entries store. */
+export const rescoreEntry = (read: LegacyStoredEntry): Promise<void> => production.rescoreEntry(read as StoredEntry)
