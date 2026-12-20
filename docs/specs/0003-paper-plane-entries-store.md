@@ -126,16 +126,18 @@ Prior art: the recipe persistence contract suite and its in-memory and DynamoDB 
 
 ## Further Notes
 
-- The ticket order keeps `main` deployable throughout. The store drops its read-time fixes only after the backfill has run in production, so no deployed version reads an Entry it can't handle.
-- The rate limiter ticket doesn't depend on the others and can go in at any point.
+- The ticket order keeps `main` deployable throughout. The interface is final from ticket 2, and the DynamoDB adapter keeps the old-Entry fixes inside it until ticket 6. The old store module stays beside the new one until every caller has moved. The store drops its read-time fixes only after the backfill has run in production, so no deployed version reads an Entry it can't handle.
+- The spec's four tickets were re-sliced into six so each fits one session: the store seam starts with Rescore, the handler moves once both seams exist, and one cleanup ticket removes everything kept for the transition.
 
 ## Build tickets
 
 Planning issue: [#362](https://github.com/vandelay87/akli-infrastructure/issues/362).
 
-| #   | Ticket                                     | Blocked by                   |
-| --- | ------------------------------------------ | ---------------------------- |
-| 1   | Paper Plane entry backfill script          | Nothing                      |
-| 2   | Paper Plane entries store seam             | 1, and the backfill run in production |
-| 3   | Moderation through the entries store       | 2                            |
-| 4   | Paper Plane rate limiter seam              | Nothing                      |
+| # | Ticket                                                                                                                                   | Blocked by                         |
+| - | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| 1 | [Paper Plane Entry backfill script](https://github.com/vandelay87/akli-infrastructure/issues/364)                                        | Nothing                            |
+| 2 | [Entries store seam, starting with Rescore](https://github.com/vandelay87/akli-infrastructure/issues/365)                                | Nothing                            |
+| 3 | [Paper Plane rate limiter seam](https://github.com/vandelay87/akli-infrastructure/issues/366)                                            | Nothing                            |
+| 4 | [Handler and Leaderboard through the injected store and limiter](https://github.com/vandelay87/akli-infrastructure/issues/367)           | 2, 3                               |
+| 5 | [Moderation through the entries store](https://github.com/vandelay87/akli-infrastructure/issues/368)                                     | 2                                  |
+| 6 | [Remove the old-Entry fixes, the old store module and the backfill script](https://github.com/vandelay87/akli-infrastructure/issues/369) | 1 (after its production run), 4, 5 |
