@@ -12,6 +12,7 @@
     "test": "jest",
     "test:contract": "jest --config jest.contract.config.js",
     "lint": "eslint .",
+    "paper-plane:backfill": "ts-node scripts/paper-plane-backfill.ts",
     "paper-plane:moderate": "ts-node scripts/paper-plane-moderate.ts",
     "recipe-images:orphans": "ts-node scripts/recipe-images-orphans.ts"
   },
