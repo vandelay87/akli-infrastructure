@@ -41,6 +41,16 @@ describe('DynamoDB entries store', () => {
   const silhouette = { wing: [] }
   const indexRow = (playerId: string, distance: number) => ({ board: 'all', playerId, distance, displayName: `Pilot ${playerId}`, silhouette })
 
+  it('counts Entries further than a distance across every page of the count', async () => {
+    ddbMock
+      .on(QueryCommand)
+      .resolvesOnce({ Count: 7, LastEvaluatedKey: { playerId: 'x', board: 'all', distance: 80 } })
+      .resolvesOnce({ Count: 2 })
+
+    expect(await store().rankOf(50)).toBe(10)
+    expect(ddbMock.commandCalls(QueryCommand)[1].args[0].input.ExclusiveStartKey).toEqual({ playerId: 'x', board: 'all', distance: 80 })
+  })
+
   describe('leaderboardSlice', () => {
     it('asks again for Entry IDs DynamoDB left unprocessed', async () => {
       ddbMock.on(QueryCommand).resolves({ Items: [indexRow('a', 30), indexRow('b', 20)] })
@@ -58,6 +68,25 @@ describe('DynamoDB entries store', () => {
       expect(ddbMock.commandCalls(BatchGetCommand)[1].args[0].input.RequestItems?.['paper-plane-entries'].Keys).toEqual([{ playerId: 'b' }])
     })
 
+    it('reads on past an Entry that has gone, so the slice is still full while Entries remain', async () => {
+      const goneKey = { board: 'all', playerId: 'gone', distance: 20 }
+      ddbMock
+        .on(QueryCommand)
+        .resolvesOnce({ Items: [indexRow('a', 30), indexRow('gone', 20)], LastEvaluatedKey: goneKey })
+        .resolvesOnce({ Items: [indexRow('c', 10)], LastEvaluatedKey: { board: 'all', playerId: 'c', distance: 10 } })
+      ddbMock
+        .on(BatchGetCommand)
+        .resolvesOnce({ Responses: { 'paper-plane-entries': [{ playerId: 'a', entryId: 'entry-a' }] } })
+        .resolvesOnce({ Responses: { 'paper-plane-entries': [{ playerId: 'c', entryId: 'entry-c' }] } })
+      ddbMock.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} }))
+
+      const rows = await store().leaderboardSlice(2)
+
+      expect(rows.map((row) => row.entryId)).toEqual(['entry-a', 'entry-c'])
+      expect(ddbMock.commandCalls(QueryCommand)[1].args[0].input).toMatchObject({ Limit: 1, ExclusiveStartKey: goneKey })
+      expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(2)
+    })
+
     it('gives an Entry stored before Entry IDs existed a new one, and leaves out an Entry that has gone', async () => {
       ddbMock.on(QueryCommand).resolves({ Items: [indexRow('old', 30), indexRow('gone', 20)] })
       ddbMock.on(BatchGetCommand).resolves({ Responses: { 'paper-plane-entries': [{ playerId: 'old' }] } })
@@ -70,8 +99,31 @@ describe('DynamoDB entries store', () => {
     })
   })
 
+  describe('getEntry', () => {
+    it('gives an Entry stored before Entry IDs existed a new one', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { playerId: 'old', board: 'all', distance: 30, throw: { angle: 10, power: 60, releaseHeight: 140 } } })
+      ddbMock.on(UpdateCommand, { Key: { playerId: 'old' } }).resolves({ Attributes: { entryId: 'minted' } })
+
+      expect((await store().getEntry('old'))?.entryId).toBe('minted')
+    })
+
+    it('finds no Entry when it goes before an Entry ID can be given', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { playerId: 'gone', throw: { angle: 10, power: 60, releaseHeight: 140 } } })
+      ddbMock.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} }))
+
+      expect(await store().getEntry('gone')).toBeUndefined()
+    })
+
+    it('keeps an Entry ID already stored without writing', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { playerId: 'p', entryId: 'kept', throw: { angle: 10, power: 60, releaseHeight: 140 } } })
+
+      expect((await store().getEntry('p'))?.entryId).toBe('kept')
+      expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
+    })
+  })
+
   describe('reading an Entry stored before release heights existed', () => {
-    const old = { playerId: 'old', board: 'all', distance: 30, throw: { angle: 10, power: 60 }, updatedAt: '2026-01-01T00:00:00.000Z' }
+    const old = { playerId: 'old', entryId: 'kept', board: 'all', distance: 30, throw: { angle: 10, power: 60 }, updatedAt: '2026-01-01T00:00:00.000Z' }
 
     it('reads its throw as from the shoulder', async () => {
       ddbMock.on(GetCommand).resolves({ Item: old })

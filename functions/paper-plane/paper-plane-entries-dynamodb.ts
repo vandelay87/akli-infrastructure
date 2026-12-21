@@ -133,7 +133,13 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
     async getEntry(playerId) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: { playerId } }))
       const item = result.Item as StoredEntry | undefined
-      return item && withReleaseHeight(item)
+      if (!item) return undefined
+      if (!item.entryId) {
+        const entryId = await assignEntryId(playerId)
+        if (!entryId) return undefined
+        item.entryId = entryId
+      }
+      return withReleaseHeight(item)
     },
 
     async rankOf(distance) {
@@ -156,22 +162,30 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
     },
 
     async leaderboardSlice(limit, after) {
-      const result = await client.send(new QueryCommand({
-        TableName: tableName,
-        IndexName: indexes.distance.name,
-        KeyConditionExpression: '#board = :board',
-        ExpressionAttributeNames: { '#board': 'board' },
-        ExpressionAttributeValues: { ':board': BOARD },
-        ScanIndexForward: false,
-        Limit: limit,
-        ExclusiveStartKey: after && { board: BOARD, distance: after.distance, playerId: after.playerId },
-      }))
-      const rows = (result.Items ?? []) as Omit<LeaderboardRow, 'entryId'>[]
-      const entryIds = await entryIdsOf(rows.map((row) => row.playerId))
-      return rows.flatMap(({ playerId, distance, displayName, silhouette }) => {
-        const entryId = entryIds.get(playerId)
-        return entryId ? [{ playerId, entryId, distance, displayName, silhouette }] : []
-      })
+      const slice: LeaderboardRow[] = []
+      let startKey: Record<string, unknown> | undefined =
+        after && { board: BOARD, distance: after.distance, playerId: after.playerId }
+      while (slice.length < limit) {
+        const result = await client.send(new QueryCommand({
+          TableName: tableName,
+          IndexName: indexes.distance.name,
+          KeyConditionExpression: '#board = :board',
+          ExpressionAttributeNames: { '#board': 'board' },
+          ExpressionAttributeValues: { ':board': BOARD },
+          ScanIndexForward: false,
+          Limit: limit - slice.length,
+          ExclusiveStartKey: startKey,
+        }))
+        const rows = (result.Items ?? []) as Omit<LeaderboardRow, 'entryId'>[]
+        const entryIds = await entryIdsOf(rows.map((row) => row.playerId))
+        for (const { playerId, distance, displayName, silhouette } of rows) {
+          const entryId = entryIds.get(playerId)
+          if (entryId) slice.push({ playerId, entryId, distance, displayName, silhouette })
+        }
+        startKey = result.LastEvaluatedKey
+        if (!startKey) break
+      }
+      return slice
     },
 
     async playerIdOfEntry(entryId) {
