@@ -1,3 +1,4 @@
+import { SHOULDER_HEIGHT } from '@akli-dev/paper-plane'
 import {
   CreateTableCommand,
   DeleteTableCommand,
@@ -56,5 +57,5 @@ describeEntriesStoreContract('DynamoDB', async (entries, newEntryId) => {
     const batch = entries.slice(start, start + 25)
     await client.send(new BatchWriteCommand({ RequestItems: { [tableName]: batch.map((Item) => ({ PutRequest: { Item } })) } }))
   }
-  return createDynamoEntriesStore({ client, tableName, newEntryId, pageSize: CONTRACT_PAGE_SIZE })
+  return createDynamoEntriesStore({ client, tableName, newEntryId, pageSize: CONTRACT_PAGE_SIZE, shoulderHeight: SHOULDER_HEIGHT })
 })

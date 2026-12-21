@@ -36,6 +36,7 @@ describe('DynamoDB entries store', () => {
       client: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' })),
       tableName: 'paper-plane-entries',
       newEntryId: () => 'minted',
+      shoulderHeight: SHOULDER_HEIGHT,
     })
 
   const silhouette = { wing: [] }

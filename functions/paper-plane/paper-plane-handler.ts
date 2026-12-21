@@ -3,6 +3,7 @@ import {
   CALM_CONDITIONS,
   deriveSilhouette,
   isValidThrow,
+  SHOULDER_HEIGHT,
   SIMULATION_VERSION,
   simulateFlight,
   validateDesign,
@@ -265,6 +266,7 @@ export const handler = createPaperPlaneHandler({
   entries: createDynamoEntriesStore({
     client: DynamoDBDocumentClient.from(dynamo),
     tableName: process.env.TABLE_NAME ?? '',
+    shoulderHeight: SHOULDER_HEIGHT,
   }),
   limiter: createDynamoRateLimiter({
     client: dynamo,
