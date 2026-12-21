@@ -66,7 +66,7 @@ const entry = (playerId: string, fields: { entryId?: string; releaseHeight?: num
 })
 
 let ids = 0
-const run = () => backfillEntries({ client: DynamoDBDocumentClient.from(new DynamoDBClient({})), tableName: TABLE, newEntryId: () => `new-${++ids}` })
+const run = () => backfillEntries({ client: DynamoDBDocumentClient.from(new DynamoDBClient({})), tableName: TABLE, newEntryId: () => `new-${++ids}`, shoulderHeight: SHOULDER_HEIGHT })
 
 beforeEach(() => {
   ddbMock.reset()
