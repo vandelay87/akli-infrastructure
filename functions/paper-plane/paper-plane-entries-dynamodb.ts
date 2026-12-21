@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { SHOULDER_HEIGHT } from '@akli-dev/paper-plane'
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb'
-import { BatchGetCommand, GetCommand, QueryCommand, ScanCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
+import { BatchGetCommand, DeleteCommand, GetCommand, QueryCommand, ScanCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import type { LeaderboardRow, EntriesStore, StoredEntry } from './paper-plane-entries'
 import { BOARD } from './paper-plane-entries'
 
@@ -41,6 +40,8 @@ export interface DynamoEntriesConfig {
   newEntryId?: () => string
   /** The most Entries each `allEntries` page holds; DynamoDB's 1 MB page when unset. */
   pageSize?: number
+  /** What a throw stored without a release height reads as. */
+  shoulderHeight: number
 }
 
 async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
@@ -53,13 +54,13 @@ async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
   }
 }
 
-/** A throw stored before release heights existed reads as thrown from the shoulder. */
-function withReleaseHeight(item: StoredEntry): StoredEntry {
-  if (!item.throw) return item
-  return { ...item, throw: { ...item.throw, releaseHeight: item.throw.releaseHeight ?? SHOULDER_HEIGHT } }
-}
+export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize, shoulderHeight }: DynamoEntriesConfig): EntriesStore {
+  /** A throw stored before release heights existed reads as thrown from the shoulder. */
+  function withReleaseHeight(item: StoredEntry): StoredEntry {
+    if (!item.throw) return item
+    return { ...item, throw: { ...item.throw, releaseHeight: item.throw.releaseHeight ?? shoulderHeight } }
+  }
 
-export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize }: DynamoEntriesConfig): EntriesStore {
   /**
    * Gives an Entry stored before Entry IDs existed a new one, keeping any it
    * already has. Returns the Entry's ID, or undefined when it has no Entry.
@@ -216,6 +217,12 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
         ConditionExpression: 'attribute_exists(playerId)',
         ExpressionAttributeValues: { ':displayName': displayName, ':now': now },
       })))
+    },
+
+    async deleteEntry(playerId) {
+      const result = await client.send(new DeleteCommand({ TableName: tableName, Key: { playerId }, ReturnValues: 'ALL_OLD' }))
+      const old = result.Attributes as StoredEntry | undefined
+      return old && withReleaseHeight(old)
     },
 
     rewriteRescored(seen, rescored) {

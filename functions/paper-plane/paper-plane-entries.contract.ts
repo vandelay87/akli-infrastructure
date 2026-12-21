@@ -162,6 +162,25 @@ export function describeEntriesStoreContract(name: string, setup: EntriesSetup):
       })
     })
 
+    describe('deleteEntry', () => {
+      it("removes the Player's Entry and returns it", async () => {
+        const entries = await store([entry('a', 20), entry('b', 30)])
+
+        expect(await entries.deleteEntry('a')).toEqual(entry('a', 20))
+
+        expect(await entries.getEntry('a')).toBeUndefined()
+        expect(await entries.getEntry('b')).toEqual(entry('b', 30))
+      })
+
+      it('returns none and removes nothing for a Player with no Entry', async () => {
+        const entries = await store([entry('b', 30)])
+
+        expect(await entries.deleteEntry('a')).toBeUndefined()
+
+        expect(await entries.getEntry('b')).toEqual(entry('b', 30))
+      })
+    })
+
     describe('rewriteRescored', () => {
       const rescored = { distance: 25, silhouette: { wing: [{ x: 1, y: 2 }] }, simulationVersion: 2 }
 

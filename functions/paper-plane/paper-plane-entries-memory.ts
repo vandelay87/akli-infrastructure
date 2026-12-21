@@ -83,6 +83,12 @@ export function createInMemoryEntriesStore({
       return true
     },
 
+    async deleteEntry(playerId) {
+      const stored = entries.get(playerId)
+      entries.delete(playerId)
+      return stored && structuredClone(stored)
+    },
+
     async rewriteRescored(seen, { distance, silhouette, simulationVersion }) {
       const stored = entries.get(seen.playerId)
       if (!stored || stored.updatedAt !== seen.updatedAt) return false

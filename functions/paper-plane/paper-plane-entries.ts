@@ -62,6 +62,8 @@ export interface EntriesStore {
   allEntries(): AsyncIterable<StoredEntry[]>
   /** Sets an Entry's display name and update time. Returns false when the Player has no Entry. */
   rename(playerId: string, displayName: string, now: string): Promise<boolean>
+  /** Removes the Player's Entry and returns it, or returns undefined when there was nothing to delete. */
+  deleteEntry(playerId: string): Promise<StoredEntry | undefined>
   /** Rewrites a rescored Entry only if it hasn't changed since `seen` was read. Returns whether it was written. */
   rewriteRescored(seen: StoredEntry, rescored: Rescored): Promise<boolean>
 }
