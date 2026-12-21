@@ -68,6 +68,25 @@ describe('DynamoDB entries store', () => {
       expect(ddbMock.commandCalls(BatchGetCommand)[1].args[0].input.RequestItems?.['paper-plane-entries'].Keys).toEqual([{ playerId: 'b' }])
     })
 
+    it('reads on past an Entry that has gone, so the slice is still full while Entries remain', async () => {
+      const goneKey = { board: 'all', playerId: 'gone', distance: 20 }
+      ddbMock
+        .on(QueryCommand)
+        .resolvesOnce({ Items: [indexRow('a', 30), indexRow('gone', 20)], LastEvaluatedKey: goneKey })
+        .resolvesOnce({ Items: [indexRow('c', 10)], LastEvaluatedKey: { board: 'all', playerId: 'c', distance: 10 } })
+      ddbMock
+        .on(BatchGetCommand)
+        .resolvesOnce({ Responses: { 'paper-plane-entries': [{ playerId: 'a', entryId: 'entry-a' }] } })
+        .resolvesOnce({ Responses: { 'paper-plane-entries': [{ playerId: 'c', entryId: 'entry-c' }] } })
+      ddbMock.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} }))
+
+      const rows = await store().leaderboardSlice(2)
+
+      expect(rows.map((row) => row.entryId)).toEqual(['entry-a', 'entry-c'])
+      expect(ddbMock.commandCalls(QueryCommand)[1].args[0].input).toMatchObject({ Limit: 1, ExclusiveStartKey: goneKey })
+      expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(2)
+    })
+
     it('gives an Entry stored before Entry IDs existed a new one, and leaves out an Entry that has gone', async () => {
       ddbMock.on(QueryCommand).resolves({ Items: [indexRow('old', 30), indexRow('gone', 20)] })
       ddbMock.on(BatchGetCommand).resolves({ Responses: { 'paper-plane-entries': [{ playerId: 'old' }] } })
