@@ -40,8 +40,6 @@ export interface DynamoEntriesConfig {
   newEntryId?: () => string
   /** The most Entries each `allEntries` page holds; DynamoDB's 1 MB page when unset. */
   pageSize?: number
-  /** What a throw stored without a release height reads as. */
-  shoulderHeight: number
 }
 
 async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
@@ -54,34 +52,7 @@ async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
   }
 }
 
-export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize, shoulderHeight }: DynamoEntriesConfig): EntriesStore {
-  /** A throw stored before release heights existed reads as thrown from the shoulder. */
-  function withReleaseHeight(item: StoredEntry): StoredEntry {
-    if (!item.throw) return item
-    return { ...item, throw: { ...item.throw, releaseHeight: item.throw.releaseHeight ?? shoulderHeight } }
-  }
-
-  /**
-   * Gives an Entry stored before Entry IDs existed a new one, keeping any it
-   * already has. Returns the Entry's ID, or undefined when it has no Entry.
-   */
-  async function assignEntryId(playerId: string): Promise<string | undefined> {
-    try {
-      const result = await client.send(new UpdateCommand({
-        TableName: tableName,
-        Key: { playerId },
-        UpdateExpression: 'SET entryId = if_not_exists(entryId, :entryId)',
-        ConditionExpression: 'attribute_exists(playerId)',
-        ExpressionAttributeValues: { ':entryId': newEntryId() },
-        ReturnValues: 'UPDATED_NEW',
-      }))
-      return result.Attributes?.entryId as string | undefined
-    } catch (error) {
-      if (error instanceof ConditionalCheckFailedException) return undefined
-      throw error
-    }
-  }
-
+export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize }: DynamoEntriesConfig): EntriesStore {
   /**
    * The by-distance index cannot project Entry IDs without being rebuilt, so
    * they come from the table. A Player whose Entry has gone is left out.
@@ -94,14 +65,9 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
         RequestItems: { [tableName]: { Keys: keys, ProjectionExpression: 'playerId, entryId' } },
       }))
       for (const item of result.Responses?.[tableName] ?? []) {
-        if (item.entryId) ids.set(item.playerId as string, item.entryId as string)
+        ids.set(item.playerId as string, item.entryId as string)
       }
       keys = (result.UnprocessedKeys?.[tableName]?.Keys ?? []) as { playerId: string }[]
-    }
-    for (const playerId of playerIds) {
-      if (ids.has(playerId)) continue
-      const entryId = await assignEntryId(playerId)
-      if (entryId) ids.set(playerId, entryId)
     }
     return ids
   }
@@ -133,14 +99,7 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
 
     async getEntry(playerId) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: { playerId } }))
-      const item = result.Item as StoredEntry | undefined
-      if (!item) return undefined
-      if (!item.entryId) {
-        const entryId = await assignEntryId(playerId)
-        if (!entryId) return undefined
-        item.entryId = entryId
-      }
-      return withReleaseHeight(item)
+      return result.Item as StoredEntry | undefined
     },
 
     async rankOf(distance) {
@@ -204,7 +163,7 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
       let startKey: Record<string, unknown> | undefined
       do {
         const page = await client.send(new ScanCommand({ TableName: tableName, Limit: pageSize, ExclusiveStartKey: startKey }))
-        yield ((page.Items ?? []) as StoredEntry[]).map(withReleaseHeight)
+        yield (page.Items ?? []) as StoredEntry[]
         startKey = page.LastEvaluatedKey
       } while (startKey)
     },
@@ -221,8 +180,7 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
 
     async deleteEntry(playerId) {
       const result = await client.send(new DeleteCommand({ TableName: tableName, Key: { playerId }, ReturnValues: 'ALL_OLD' }))
-      const old = result.Attributes as StoredEntry | undefined
-      return old && withReleaseHeight(old)
+      return result.Attributes as StoredEntry | undefined
     },
 
     rewriteRescored(seen, rescored) {

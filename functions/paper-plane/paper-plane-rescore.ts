@@ -1,5 +1,5 @@
 import type { Silhouette } from '@akli-dev/paper-plane'
-import { CALM_CONDITIONS, deriveSilhouette, SHOULDER_HEIGHT, SIMULATION_VERSION, simulateFlight } from '@akli-dev/paper-plane'
+import { CALM_CONDITIONS, deriveSilhouette, SIMULATION_VERSION, simulateFlight } from '@akli-dev/paper-plane'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import type { EntriesStore, Rescored, StoredEntry } from './paper-plane-entries'
@@ -66,6 +66,5 @@ export const handler = createRescore(
   createDynamoEntriesStore({
     client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
     tableName: process.env.TABLE_NAME ?? '',
-    shoulderHeight: SHOULDER_HEIGHT,
   }),
 ).rescoreAll
