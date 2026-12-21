@@ -41,6 +41,16 @@ describe('DynamoDB entries store', () => {
   const silhouette = { wing: [] }
   const indexRow = (playerId: string, distance: number) => ({ board: 'all', playerId, distance, displayName: `Pilot ${playerId}`, silhouette })
 
+  it('counts Entries further than a distance across every page of the count', async () => {
+    ddbMock
+      .on(QueryCommand)
+      .resolvesOnce({ Count: 7, LastEvaluatedKey: { playerId: 'x', board: 'all', distance: 80 } })
+      .resolvesOnce({ Count: 2 })
+
+    expect(await store().rankOf(50)).toBe(10)
+    expect(ddbMock.commandCalls(QueryCommand)[1].args[0].input.ExclusiveStartKey).toEqual({ playerId: 'x', board: 'all', distance: 80 })
+  })
+
   describe('leaderboardSlice', () => {
     it('asks again for Entry IDs DynamoDB left unprocessed', async () => {
       ddbMock.on(QueryCommand).resolves({ Items: [indexRow('a', 30), indexRow('b', 20)] })
@@ -76,6 +86,13 @@ describe('DynamoDB entries store', () => {
       ddbMock.on(UpdateCommand, { Key: { playerId: 'old' } }).resolves({ Attributes: { entryId: 'minted' } })
 
       expect((await store().getEntry('old'))?.entryId).toBe('minted')
+    })
+
+    it('finds no Entry when it goes before an Entry ID can be given', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { playerId: 'gone', throw: { angle: 10, power: 60, releaseHeight: 140 } } })
+      ddbMock.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} }))
+
+      expect(await store().getEntry('gone')).toBeUndefined()
     })
 
     it('keeps an Entry ID already stored without writing', async () => {

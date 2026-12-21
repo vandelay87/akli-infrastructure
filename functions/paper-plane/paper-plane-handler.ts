@@ -259,13 +259,15 @@ export function createPaperPlaneHandler({ entries, limiter, isFromCloudFront, cl
   }
 }
 
+const dynamo = new DynamoDBClient({})
+
 export const handler = createPaperPlaneHandler({
   entries: createDynamoEntriesStore({
-    client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    client: DynamoDBDocumentClient.from(dynamo),
     tableName: process.env.TABLE_NAME ?? '',
   }),
   limiter: createDynamoRateLimiter({
-    client: new DynamoDBClient({}),
+    client: dynamo,
     tableName: process.env.RATE_LIMIT_TABLE_NAME ?? '',
   }),
   isFromCloudFront: createOriginCheck({
