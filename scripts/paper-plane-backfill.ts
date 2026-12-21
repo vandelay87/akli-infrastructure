@@ -26,6 +26,19 @@ async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
   }
 }
 
+const ENTRY_ID_ONLY = {
+  UpdateExpression: 'SET entryId = if_not_exists(entryId, :entryId)',
+  ConditionExpression: 'attribute_exists(playerId) AND attribute_not_exists(entryId)',
+  ExpressionAttributeValues: {},
+}
+
+const ENTRY_ID_AND_RELEASE_HEIGHT = {
+  UpdateExpression: 'SET entryId = if_not_exists(entryId, :entryId), #throw.releaseHeight = if_not_exists(#throw.releaseHeight, :shoulderHeight)',
+  ConditionExpression: 'attribute_exists(playerId) AND (attribute_not_exists(entryId) OR attribute_not_exists(#throw.releaseHeight))',
+  ExpressionAttributeNames: { '#throw': 'throw' },
+  ExpressionAttributeValues: { ':shoulderHeight': SHOULDER_HEIGHT },
+}
+
 /** Backfills every Entry in the table and returns how many it changed. */
 export async function backfillEntries({ client, tableName, newEntryId = randomUUID }: BackfillDeps): Promise<number> {
   let changed = 0
@@ -38,19 +51,13 @@ export async function backfillEntries({ client, tableName, newEntryId = randomUU
       ExclusiveStartKey: startKey,
     }))
     for (const item of page.Items ?? []) {
-      const hasThrow = item.throw !== undefined
-      if (item.entryId !== undefined && (!hasThrow || item.throw.releaseHeight !== undefined)) continue
+      const fill = item.throw === undefined ? ENTRY_ID_ONLY : ENTRY_ID_AND_RELEASE_HEIGHT
+      if (item.entryId !== undefined && (item.throw === undefined || item.throw.releaseHeight !== undefined)) continue
       const written = await unlessConditionFails(client.send(new UpdateCommand({
         TableName: tableName,
         Key: { playerId: item.playerId },
-        UpdateExpression: hasThrow
-          ? 'SET entryId = if_not_exists(entryId, :entryId), #throw.releaseHeight = if_not_exists(#throw.releaseHeight, :shoulderHeight)'
-          : 'SET entryId = if_not_exists(entryId, :entryId)',
-        ConditionExpression: hasThrow
-          ? 'attribute_exists(playerId) AND (attribute_not_exists(entryId) OR attribute_not_exists(#throw.releaseHeight))'
-          : 'attribute_exists(playerId) AND attribute_not_exists(entryId)',
-        ExpressionAttributeNames: hasThrow ? { '#throw': 'throw' } : undefined,
-        ExpressionAttributeValues: hasThrow ? { ':entryId': newEntryId(), ':shoulderHeight': SHOULDER_HEIGHT } : { ':entryId': newEntryId() },
+        ...fill,
+        ExpressionAttributeValues: { ':entryId': newEntryId(), ...fill.ExpressionAttributeValues },
       })))
       if (written) changed++
     }
@@ -60,7 +67,6 @@ export async function backfillEntries({ client, tableName, newEntryId = randomUU
 }
 
 if (require.main === module) {
-  // The table lives only in eu-west-2, whatever region the shell is set to.
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' }))
   backfillEntries({ client, tableName: 'paper-plane-entries' }).then(
     (changed) => console.log(`Backfilled ${changed} Entries.`),
