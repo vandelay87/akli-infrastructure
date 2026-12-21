@@ -1,10 +1,9 @@
-import type { BoardRow, PageStart } from './paper-plane-store'
-import { boardPage, entryIdsOf, playerIdOfEntry, rankOf } from './paper-plane-store'
+import type { EntriesStore, LeaderboardRow, SliceStart } from './paper-plane-entries'
 
 /**
  * Reading the leaderboard a page at a time. Callers pass an opaque cursor
  * and get back public entries and the next cursor; how cursors map onto
- * the by-distance index, and how ranks follow ties across pages, stays here.
+ * Leaderboard slices, and how ranks follow ties across pages, stays here.
  */
 
 const PAGE_SIZE = 10
@@ -17,7 +16,7 @@ export function isEntryId(value: unknown): value is string {
 }
 
 /** The fields any reader may see. The raw design and throw stay on the server. */
-export function publicFields({ displayName, distance, silhouette }: BoardRow) {
+export function publicFields({ displayName, distance, silhouette }: Pick<LeaderboardRow, 'displayName' | 'distance' | 'silhouette'>) {
   return { displayName, distance, silhouette }
 }
 
@@ -51,10 +50,10 @@ function decodeCursor(raw: string): Cursor | undefined {
 }
 
 /** Where the page a cursor names starts, or undefined when it is malformed or its entry has gone. */
-async function pageStartOf(raw: string): Promise<PageStart | undefined> {
+async function sliceStartOf(entries: EntriesStore, raw: string): Promise<SliceStart | undefined> {
   const cursor = decodeCursor(raw)
   if (!cursor) return undefined
-  const playerId = await playerIdOfEntry(cursor.e)
+  const playerId = await entries.playerIdOfEntry(cursor.e)
   return playerId ? { playerId, distance: cursor.d } : undefined
 }
 
@@ -65,16 +64,16 @@ async function pageStartOf(raw: string): Promise<PageStart | undefined> {
  * counted; every later distance starts within this page and follows from
  * where it sits.
  */
-async function ranksOf(rows: BoardRow[]): Promise<number[]> {
+async function ranksOf(entries: EntriesStore, rows: LeaderboardRow[]): Promise<number[]> {
   const ranks: number[] = []
   let anchor: { index: number; rank: number } | undefined
   for (const [index, row] of rows.entries()) {
     if (index > 0 && row.distance === rows[index - 1].distance) {
       ranks.push(ranks[index - 1])
     } else if (index === 0) {
-      ranks.push(await rankOf(row.distance))
+      ranks.push(await entries.rankOf(row.distance))
     } else if (!anchor) {
-      anchor = { index, rank: await rankOf(row.distance) }
+      anchor = { index, rank: await entries.rankOf(row.distance) }
       ranks.push(anchor.rank)
     } else {
       ranks.push(anchor.rank + index - anchor.index)
@@ -88,29 +87,21 @@ async function ranksOf(rows: BoardRow[]): Promise<number[]> {
  * one. Returns undefined for a cursor that is malformed or whose entry has
  * gone, so the reader can start again from the top.
  */
-export async function leaderboardPage(cursor?: string): Promise<LeaderboardPage | undefined> {
-  let after: PageStart | undefined
+export async function leaderboardPage(entries: EntriesStore, cursor?: string): Promise<LeaderboardPage | undefined> {
+  let after: SliceStart | undefined
   if (cursor !== undefined) {
-    after = await pageStartOf(cursor)
+    after = await sliceStartOf(entries, cursor)
     if (!after) return undefined
   }
 
   // One extra row says whether another page follows.
-  const rows = await boardPage(PAGE_SIZE + 1, after)
-  // The by-distance index cannot project entry IDs without being rebuilt,
-  // so they come from the table. Rows whose entry went meanwhile drop out.
-  const entryIds = await entryIdsOf(rows.slice(0, PAGE_SIZE).map((row) => row.playerId))
-  const page = rows
-    .slice(0, PAGE_SIZE)
-    .flatMap((row) => {
-      const entryId = entryIds.get(row.playerId)
-      return entryId ? [{ row, entryId }] : []
-    })
-  const ranks = await ranksOf(page.map(({ row }) => row))
+  const rows = await entries.leaderboardSlice(PAGE_SIZE + 1, after)
+  const page = rows.slice(0, PAGE_SIZE)
+  const ranks = await ranksOf(entries, page)
   const last = page[page.length - 1]
 
   return {
-    entries: page.map(({ row, entryId }, index) => ({ entryId, rank: ranks[index], ...publicFields(row) })),
-    ...(rows.length > PAGE_SIZE && last ? { nextCursor: encodeCursor({ d: last.row.distance, e: last.entryId }) } : {}),
+    entries: page.map((row, index) => ({ entryId: row.entryId, rank: ranks[index], ...publicFields(row) })),
+    ...(rows.length > PAGE_SIZE && last ? { nextCursor: encodeCursor({ d: last.distance, e: last.entryId }) } : {}),
   }
 }

@@ -133,7 +133,13 @@ export function createDynamoEntriesStore({ client, tableName, newEntryId = rando
     async getEntry(playerId) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: { playerId } }))
       const item = result.Item as StoredEntry | undefined
-      return item && withReleaseHeight(item)
+      if (!item) return undefined
+      if (!item.entryId) {
+        const entryId = await assignEntryId(playerId)
+        if (!entryId) return undefined
+        item.entryId = entryId
+      }
+      return withReleaseHeight(item)
     },
 
     async rankOf(distance) {

@@ -4,7 +4,6 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import type { EntriesStore, Rescored, StoredEntry } from './paper-plane-entries'
 import { createDynamoEntriesStore } from './paper-plane-entries-dynamodb'
-import type { StoredEntry as LegacyStoredEntry } from './paper-plane-store'
 
 /**
  * Rescoring: flying entries again under the pinned physics. `terraform apply`
@@ -63,14 +62,9 @@ export function createRescore(store: EntriesStore) {
   return { rescoreEntry, rescoreAll }
 }
 
-const production = createRescore(
+export const handler = createRescore(
   createDynamoEntriesStore({
     client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
     tableName: process.env.TABLE_NAME ?? '',
   }),
-)
-
-export const handler = production.rescoreAll
-
-/** The submit handler's way in until it moves onto the entries store. */
-export const rescoreEntry = (read: LegacyStoredEntry): Promise<void> => production.rescoreEntry(read as StoredEntry)
+).rescoreAll

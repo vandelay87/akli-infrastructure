@@ -70,8 +70,24 @@ describe('DynamoDB entries store', () => {
     })
   })
 
+  describe('getEntry', () => {
+    it('gives an Entry stored before Entry IDs existed a new one', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { playerId: 'old', board: 'all', distance: 30, throw: { angle: 10, power: 60, releaseHeight: 140 } } })
+      ddbMock.on(UpdateCommand, { Key: { playerId: 'old' } }).resolves({ Attributes: { entryId: 'minted' } })
+
+      expect((await store().getEntry('old'))?.entryId).toBe('minted')
+    })
+
+    it('keeps an Entry ID already stored without writing', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: { playerId: 'p', entryId: 'kept', throw: { angle: 10, power: 60, releaseHeight: 140 } } })
+
+      expect((await store().getEntry('p'))?.entryId).toBe('kept')
+      expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0)
+    })
+  })
+
   describe('reading an Entry stored before release heights existed', () => {
-    const old = { playerId: 'old', board: 'all', distance: 30, throw: { angle: 10, power: 60 }, updatedAt: '2026-01-01T00:00:00.000Z' }
+    const old = { playerId: 'old', entryId: 'kept', board: 'all', distance: 30, throw: { angle: 10, power: 60 }, updatedAt: '2026-01-01T00:00:00.000Z' }
 
     it('reads its throw as from the shoulder', async () => {
       ddbMock.on(GetCommand).resolves({ Item: old })
