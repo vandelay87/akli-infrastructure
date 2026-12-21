@@ -81,6 +81,7 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 | `pnpm test:contract` | Run the contract suites (recipe persistence, Paper Plane entries store and rate limiter) against their DynamoDB adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
 | `pnpm lint` | Run ESLint |
 | `pnpm typecheck` | Type-check the TypeScript |
+| `pnpm paper-plane:backfill` | Give every stored Paper Plane Entry its missing Entry ID and release height (see "Paper Plane Entry backfill") |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
 | `pnpm recipe-images:orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images") |
 
@@ -141,6 +142,16 @@ pnpm paper-plane:moderate rename <playerId> <new display name>
 Both exit 1 when the player has no entry or the name is refused, and 2 on bad usage. Entries are keyed by player ID; find one in the table by its display name.
 
 The top list is cached at the edge for 30 s, so a deleted or renamed entry can still show there for up to 30 s after the script succeeds.
+
+## Paper Plane Entry backfill
+
+Entries stored before Entry IDs or release heights existed lack them, and the entries store fills them in on every read. To end that, run the backfill once, locally, after it merges, with AWS credentials that can scan and update the `paper-plane-entries` table in `eu-west-2`:
+
+```bash
+pnpm paper-plane:backfill
+```
+
+It gives each Entry a new Entry ID only if it has none, and a release height of shoulder height only if its throw has none. It never changes the update time, so it is safe to run while Players submit and while a Rescore runs, and running it again changes nothing. It prints how many Entries it changed. Once it has run, the store's read-time fixes and this script are removed (#369).
 
 ## Orphaned recipe images
 
