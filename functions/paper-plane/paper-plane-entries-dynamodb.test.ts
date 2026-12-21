@@ -34,8 +34,7 @@ describe('DynamoDB entries store', () => {
     createDynamoEntriesStore({
       client: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' })),
       tableName: 'paper-plane-entries',
-      newEntryId: () => 'minted',
-      })
+    })
 
   const silhouette = { wing: [] }
   const indexRow = (playerId: string, distance: number) => ({ board: 'all', playerId, distance, displayName: `Pilot ${playerId}`, silhouette })
