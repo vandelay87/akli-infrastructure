@@ -33,7 +33,8 @@ describe('delete', () => {
     expect(result.code).toBe(0)
     expect(result.message).toContain('Rude Name')
     expect(result.message).toContain('42.5')
-    expect([...entries.entries.keys()]).toEqual(['p2'])
+    expect(await entries.getEntry('p1')).toBeUndefined()
+    expect(await entries.getEntry('p2')).toEqual(entry('p2', 'Ace', 30))
   })
 
   it('fails and changes nothing when the player has no entry', async () => {
@@ -43,7 +44,7 @@ describe('delete', () => {
 
     expect(result.code).toBe(1)
     expect(result.message).toContain('nobody')
-    expect([...entries.entries.keys()]).toEqual(['p2'])
+    expect(await entries.getEntry('p2')).toEqual(entry('p2', 'Ace', 30))
   })
 })
 
@@ -80,7 +81,7 @@ describe('rename', () => {
 
     expect(result.code).toBe(1)
     expect(result.message).toContain('nobody')
-    expect(entries.entries.size).toBe(0)
+    expect(await entries.getEntry('nobody')).toBeUndefined()
   })
 })
 

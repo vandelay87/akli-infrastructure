@@ -54,7 +54,6 @@ export async function moderate(args: string[], { entries, now }: ModerationDeps)
 }
 
 if (require.main === module) {
-  // The table lives only in eu-west-2, whatever region the shell is set to.
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-2' }))
   import('@akli-dev/paper-plane')
     .then(({ SHOULDER_HEIGHT }) => {

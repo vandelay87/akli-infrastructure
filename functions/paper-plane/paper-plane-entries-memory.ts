@@ -86,7 +86,7 @@ export function createInMemoryEntriesStore({
     async deleteEntry(playerId) {
       const stored = entries.get(playerId)
       entries.delete(playerId)
-      return stored
+      return stored && structuredClone(stored)
     },
 
     async rewriteRescored(seen, { distance, silhouette, simulationVersion }) {
