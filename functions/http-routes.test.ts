@@ -1,0 +1,22 @@
+import { join } from 'node:path'
+import type { Routes } from './http-handler'
+import { routes as paperPlaneRoutes } from './paper-plane/paper-plane-handler'
+import { terraformRoutes } from './terraform-routes'
+
+const PROD = join(__dirname, '..', 'terraform', 'prod')
+
+/** Each handler's route table, by the name of the function Terraform deploys it as. */
+const HANDLERS: Record<string, Routes> = {
+  'paper-plane-handler': paperPlaneRoutes,
+}
+
+const terraform = terraformRoutes(PROD)
+
+describe.each(Object.entries(HANDLERS))('%s', (functionName, routes) => {
+  it('serves exactly the routes Terraform sends it, expecting claims exactly where the JWT authorizer sits', () => {
+    const inTerraform = Object.fromEntries(terraform.filter((route) => route.functionName === functionName).map((route) => [route.routeKey, route.auth]))
+    const inCode = Object.fromEntries(Object.entries(routes).map(([routeKey, route]) => [routeKey, route.auth === true]))
+
+    expect(inCode).toEqual(inTerraform)
+  })
+})
