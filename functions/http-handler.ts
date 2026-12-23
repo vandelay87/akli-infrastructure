@@ -49,17 +49,11 @@ export function json(statusCode: number, body: unknown, headers: Record<string, 
   return { statusCode, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }
 }
 
-export function error(
-  statusCode: number,
-  code: string,
-  message: string,
-  extra: Record<string, unknown> = {},
-  headers: Record<string, string> = {},
-): HttpResult {
-  return json(statusCode, { error: code, message, ...extra }, headers)
+export function error(statusCode: number, code: string, message: string, extra: Record<string, unknown> = {}): HttpResult {
+  return json(statusCode, { error: code, message, ...extra })
 }
 
-const isObject = (value: unknown): value is Body => typeof value === 'object' && value !== null && !Array.isArray(value)
+export const isObject = (value: unknown): value is Body => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** The body as a JSON object, `{}` when there is none, or undefined when it is anything else. */
 function parseBody(event: APIGatewayProxyEventV2): Body | undefined {

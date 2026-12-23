@@ -10,7 +10,7 @@ export interface TerraformRoute {
   auth: boolean
 }
 
-const inside = (definition: string) => definition.slice(definition.indexOf('{') + 1)
+const blockBody = (definition: string) => definition.slice(definition.indexOf('{') + 1)
 
 /**
  * Every route of every `http-api` module in a Terraform root, followed through
@@ -29,14 +29,14 @@ export function terraformRoutes(dir: string): TerraformRoute[] {
     .filter((api) => /source\s*=\s*"[./]*\/modules\/http-api"/.test(api))
     .flatMap((api) => {
       const functions = Object.fromEntries(
-        [...inside(block(api, /\n\s*functions\s*=\s*\{/)).matchAll(/(\w+)\s*=\s*\{[^}]*function_name\s*=\s*module\.(\w+)\.function_name/g)].map(
+        [...blockBody(block(api, /\n\s*functions\s*=\s*\{/)).matchAll(/(\w+)\s*=\s*\{[^}]*function_name\s*=\s*module\.(\w+)\.function_name/g)].map(
           ([, key, module]) => [key, lambdaName(module)],
         ),
       )
-      return [...block(api, /\n\s*routes\s*=\s*\{/).matchAll(/"([^"]+)"\s*=\s*\{([^}]*)\}/g)].map(([, routeKey, settings]) => ({
-        routeKey,
-        functionName: functions[settings.match(/function\s*=\s*"(\w+)"/)?.[1] ?? ''],
-        auth: /authorizer\s*=\s*"jwt"/.test(settings),
-      }))
+      return [...block(api, /\n\s*routes\s*=\s*\{/).matchAll(/"([^"]+)"\s*=\s*\{([^}]*)\}/g)].map(([, routeKey, settings]) => {
+        const functionName = functions[settings.match(/function\s*=\s*"(\w+)"/)?.[1] ?? '']
+        if (!functionName) throw new Error(`No function found for route ${routeKey}`)
+        return { routeKey, functionName, auth: /authorizer\s*=\s*"jwt"/.test(settings) }
+      })
     })
 }

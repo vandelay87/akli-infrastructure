@@ -12,7 +12,7 @@ import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import type { Body, HttpResult, Routes } from '../http-handler'
-import { createHttpHandler, error, json } from '../http-handler'
+import { createHttpHandler, error, isObject, json } from '../http-handler'
 import type { EntriesStore, NewBest } from './paper-plane-entries'
 import { createDynamoEntriesStore } from './paper-plane-entries-dynamodb'
 import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderboard'
@@ -38,13 +38,11 @@ const PLAYER_LIMIT: Limit = { max: 20, windowSeconds: 60 }
 const IP_LIMIT: Limit = { max: 60, windowSeconds: 60 }
 
 const rateLimited = (retryAfterSeconds: number) =>
-  error(429, 'rate-limited', 'Too many requests. Wait a minute and try again.', {}, { 'Retry-After': String(retryAfterSeconds) })
+  json(429, { error: 'rate-limited', message: 'Too many requests. Wait a minute and try again.' }, {
+    'Retry-After': String(retryAfterSeconds),
+  })
 
 const invalidDesign = (reasons: unknown[]) => error(400, 'invalid-design', 'This plane cannot be flown.', { reasons })
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isPlayerId(value: unknown): value is string {
   return typeof value === 'string' && PLAYER_ID.test(value)
