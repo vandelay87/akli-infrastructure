@@ -1,6 +1,6 @@
 # Paper Plane entries store spec
 
-This spec makes the Paper Plane entries store a real seam with two adapters, and gives the rate limiter the same treatment. It is finding #3 of the 2026-12-19 architecture review. It came out of a grilling session and is the current copy: if this spec and a closed ticket disagree, this spec wins. Terms such as **Player**, **Entry**, **Best**, **Leaderboard**, **Rank**, **Rescore** and **Moderation** are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
+This spec makes the Paper Plane entries store a real seam with two adapters, and gives the rate limiter the same treatment. It came out of a grilling session and is the current copy: if this spec and a closed ticket disagree, this spec wins. Terms such as **Player**, **Entry**, **Best**, **Leaderboard**, **Rank**, **Rescore** and **Moderation** are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
 
 All of the work is in this repo. The paper-plane game repo needs no changes, and the HTTP API stays exactly as it is.
 
@@ -118,9 +118,7 @@ Prior art: the recipe persistence contract suite and its in-memory and DynamoDB 
 ## Out of Scope
 
 - Changing the `by-distance` index projection.
-- The shared HTTP request module, body-parsing errors and claims handling (finding #4).
-- A function manifest shared by the build and Terraform, and validating environment variables at cold start (finding #5).
-- An errors alarm on the Paper Plane functions (finding #6).
+- The shared HTTP request module, body-parsing errors and claims handling.
 - Any change to the HTTP API, the game, rate-limit values or Rescore's retry rules.
 - A Moderation UI.
 

@@ -1,6 +1,6 @@
 # Recipe store spec
 
-This spec deepens the recipe store around the recipe lifecycle. It is finding #1 of the 2026-12-19 architecture review, and it builds on the recipe image key module (`functions/recipes/recipe-image.ts`, #344). It came out of a grilling session and is the current copy: if this spec and a closed ticket disagree, this spec wins. Terms such as **Draft**, **Published Recipe**, **Draft Expiry**, **Recipe Image**, **Slot** and **Slug Lock** are defined in [`GLOSSARY.md`](../../GLOSSARY.md). [ADR 0004](../adr/0004-recipe-images-are-removed-by-a-stream-function.md) explains why images are removed asynchronously.
+This spec deepens the recipe store around the recipe lifecycle. It builds on the recipe image key module (`functions/recipes/recipe-image.ts`, #344). It came out of a grilling session and is the current copy: if this spec and a closed ticket disagree, this spec wins. Terms such as **Draft**, **Published Recipe**, **Draft Expiry**, **Recipe Image**, **Slot** and **Slug Lock** are defined in [`GLOSSARY.md`](../../GLOSSARY.md). [ADR 0004](../adr/0004-recipe-images-are-removed-by-a-stream-function.md) explains why images are removed asynchronously.
 
 All of the work is in this repo. personal-website needs no changes.
 
@@ -117,7 +117,7 @@ Every removed recipe row, whether deleted or expired, has its images cleaned up 
   - Issuing an upload URL returns 409 `conflict` when the recipe's slug changes while the upload is being recorded.
   - PATCH ignores fields that aren't editable and returns 400 `invalid_field` for an editable field with the wrong type.
   - A delete returns before the images are gone.
-- A malformed body returning 500, and JWT payloads decoded without being verified, belong to architecture finding #4 and are not touched here.
+- A malformed body returning 500 and JWT payloads decoded without being verified are not touched here.
 
 ## Testing Decisions
 
@@ -145,8 +145,8 @@ A test states a lifecycle rule or an HTTP behaviour someone would notice ("publi
 ## Out of Scope
 
 - A slug-uniqueness guard against two requests claiming one slug at once.
-- The shared HTTP request module, body-parsing errors and JWT handling (finding #4).
-- An alarm on the cleanup failure queue, which comes with the errors alarm in the `lambda-function` module (finding #6).
+- The shared HTTP request module, body-parsing errors and JWT handling.
+- An alarm on the cleanup failure queue.
 - Changing how `imageStatus` is keyed, or any other stored-data migration.
 - Paginating the HTTP API. The store pages internally and the API still returns full lists.
 - Any personal-website change.
