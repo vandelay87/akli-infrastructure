@@ -127,13 +127,13 @@ Prior art: `functions/terraform-table.ts` and the persistence tests that use it 
 
 ## Build tickets
 
-Planning issue: to be created.
+Planning issue: [#379](https://github.com/vandelay87/akli-infrastructure/issues/379).
 
-| # | Ticket | Blocked by |
-| - | - | - |
-| 1 | HTTP handler module, `apiEvent` helper and Terraform route check, with paper-plane migrated | Nothing |
-| 2 | Auth handler through the module | 1 |
-| 3 | Auth admin handler through the module, with `409 user-exists` | 1 |
-| 4 | Recipe handler through the module, with kebab-case store codes | 1 |
-| 5 | Recipe image handler through the module | 1 |
-| 6 | Pokedex handler through the module | 1 |
+| # | Ticket                                                                                                               | Blocked by |
+| - | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 1 | [HTTP handler module, proven on paper-plane](https://github.com/vandelay87/akli-infrastructure/issues/380)           | Nothing    |
+| 2 | [Auth handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/381)         | 1          |
+| 3 | [Auth admin handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/382)   | 1          |
+| 4 | [Recipe handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/383)       | 1          |
+| 5 | [Recipe image handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/384) | 1          |
+| 6 | [Pokedex handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/385)      | 1          |
