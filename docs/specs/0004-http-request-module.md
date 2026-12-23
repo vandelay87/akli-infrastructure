@@ -1,6 +1,6 @@
 # HTTP request module spec
 
-This spec gives the six HTTP Lambda handlers one shared module for routing, body parsing, claims and responses. It is finding #4 of the 2026-12-19 architecture review. It came out of a grilling session and is the current copy: if this spec and a closed ticket disagree, this spec wins. Terms such as **Draft**, **Slug Lock**, **Slot** and **Entry** are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
+This spec gives the six HTTP Lambda handlers one shared module for routing, body parsing, claims and responses. It came out of a grilling session and is the current copy: if this spec and a closed ticket disagree, this spec wins. Terms such as **Draft**, **Slug Lock**, **Slot** and **Entry** are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
 
 All of the work is in this repo. Every error body changes shape, but no client needs changes: personal-website and pokedex read only status codes, and paper-plane web reads the `error` and `message` fields that keep their meaning here.
 
