@@ -119,8 +119,6 @@ Prior art: `functions/terraform-table.ts` and the persistence tests that use it 
 - Request schema validation beyond "the body is a JSON object".
 - CORS, which stays in the `http-api` Terraform module.
 - An ADR. This spec is the record: the decision is easy to reverse, and the Terraform check enforces it.
-- Validating environment variables at cold start and a function manifest shared by the build and Terraform (finding #5).
-- Errors alarms on the HTTP functions (finding #6).
 
 ## Further Notes
 
@@ -137,5 +135,5 @@ Planning issue: to be created.
 | 2 | Auth handler through the module | 1 |
 | 3 | Auth admin handler through the module, with `409 user-exists` | 1 |
 | 4 | Recipe handler through the module, with kebab-case store codes | 1 |
-| 5 | Recipe image handler through the module | 1, 4 (store codes) |
+| 5 | Recipe image handler through the module | 1 |
 | 6 | Pokedex handler through the module | 1 |
