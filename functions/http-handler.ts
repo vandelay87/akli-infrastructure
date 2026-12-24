@@ -49,7 +49,22 @@ export function json(statusCode: number, body: unknown, headers: Record<string, 
   return { statusCode, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }
 }
 
-export function error(statusCode: number, code: string, message: string, extra: Record<string, unknown> = {}): HttpResult {
+/** Every code an error body's `error` field carries, as in the HTTP request module spec. */
+export type ErrorCode =
+  | 'invalid-request'
+  | 'unauthenticated'
+  | 'not-found'
+  | 'internal'
+  | 'invalid-name'
+  | 'invalid-player'
+  | 'invalid-design'
+  | 'invalid-throw'
+  | 'invalid-cursor'
+  | 'no-entry'
+  | 'version-mismatch'
+  | 'rate-limited'
+
+export function error(statusCode: number, code: ErrorCode, message: string, extra: Record<string, unknown> = {}): HttpResult {
   return json(statusCode, { error: code, message, ...extra })
 }
 

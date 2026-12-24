@@ -1,6 +1,6 @@
 import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { apiEvent } from './api-event'
-import { createHttpHandler, hasGroup, json } from './http-handler'
+import { createHttpHandler, error, hasGroup, json } from './http-handler'
 
 const bodyOf = (result: APIGatewayProxyStructuredResultV2) => JSON.parse(result.body as string)
 
@@ -116,6 +116,13 @@ describe('createHttpHandler', () => {
       expect(hasGroup(claims, 'contributor')).toBe(true)
       expect(hasGroup(claims, 'admin')).toBe(false)
     })
+  })
+
+  it('sends only the error codes the spec lists', () => {
+    // @ts-expect-error: slug_locked is not an error code
+    const result = error(409, 'slug_locked', 'This slug is locked.')
+
+    expect(bodyOf(result)).toEqual({ error: 'slug_locked', message: 'This slug is locked.' })
   })
 
   it('logs anything a route throws and returns 500 internal', async () => {

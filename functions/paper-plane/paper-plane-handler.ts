@@ -37,10 +37,10 @@ const PLAYER_LIMIT: Limit = { max: 20, windowSeconds: 60 }
 /** Writes one IP address may make per minute, looser for players sharing a network. */
 const IP_LIMIT: Limit = { max: 60, windowSeconds: 60 }
 
-const rateLimited = (retryAfterSeconds: number) =>
-  json(429, { error: 'rate-limited', message: 'Too many requests. Wait a minute and try again.' }, {
-    'Retry-After': String(retryAfterSeconds),
-  })
+function rateLimited(retryAfterSeconds: number): HttpResult {
+  const response = error(429, 'rate-limited', 'Too many requests. Wait a minute and try again.')
+  return { ...response, headers: { ...response.headers, 'Retry-After': String(retryAfterSeconds) } }
+}
 
 const invalidDesign = (reasons: unknown[]) => error(400, 'invalid-design', 'This plane cannot be flown.', { reasons })
 
