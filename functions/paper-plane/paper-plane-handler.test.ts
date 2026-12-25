@@ -1,5 +1,6 @@
 import { CALM_CONDITIONS, deriveSilhouette, simulateFlight } from '@akli-dev/paper-plane'
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
+import { apiEvent } from '../api-event'
 import type { StoredEntry } from './paper-plane-entries'
 import { createInMemoryEntriesStore } from './paper-plane-entries-memory'
 import { createPaperPlaneHandler } from './paper-plane-handler'
@@ -69,35 +70,8 @@ function setup(entries: StoredEntry[] = []) {
   return { handler, store, clock }
 }
 
-function makeEvent(routeKey: string, overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
-  const [method, path] = routeKey.split(' ')
-  return {
-    version: '2.0',
-    routeKey,
-    rawPath: path,
-    rawQueryString: '',
-    headers: {},
-    requestContext: {
-      accountId: '123456789012',
-      apiId: 'test-api',
-      domainName: 'test.execute-api.eu-west-2.amazonaws.com',
-      domainPrefix: 'test',
-      http: { method, path, protocol: 'HTTP/1.1', sourceIp: '127.0.0.1', userAgent: 'test' },
-      requestId: 'test-request-id',
-      routeKey,
-      stage: '$default',
-      time: '01/Jan/2026:00:00:00 +0000',
-      timeEpoch: 0,
-    },
-    isBase64Encoded: false,
-    ...overrides,
-  } as APIGatewayProxyEventV2
-}
-
 function submitEvent(body: unknown): APIGatewayProxyEventV2 {
-  return makeEvent('POST /paper-plane/submissions', {
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  })
+  return apiEvent({ routeKey: 'POST /paper-plane/submissions', body })
 }
 
 function submission(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -112,12 +86,7 @@ function submission(overrides: Record<string, unknown> = {}): Record<string, unk
 }
 
 function renameEvent(playerId: string, body: unknown, headers: Record<string, string> = {}): APIGatewayProxyEventV2 {
-  return makeEvent('PUT /paper-plane/players/{playerId}/name', {
-    rawPath: `/paper-plane/players/${playerId}/name`,
-    pathParameters: { playerId },
-    headers,
-    body: JSON.stringify(body),
-  })
+  return apiEvent({ routeKey: 'PUT /paper-plane/players/{playerId}/name', pathParameters: { playerId }, headers, body })
 }
 
 function bodyOf(result: APIGatewayProxyStructuredResultV2): Record<string, unknown> {
@@ -310,14 +279,27 @@ describe('Paper Plane Lambda handler', () => {
       expect(bodyOf(result).error).toBe('invalid-request')
     })
 
-    it('reports an internal error when the store fails', async () => {
+    it('rejects a missing body as an invalid request, not a version mismatch', async () => {
+      const { handler } = setup()
+
+      const result = await handler(submitEvent(undefined))
+
+      expect(result.statusCode).toBe(400)
+      expect(bodyOf(result)).toEqual({ error: 'invalid-request', message: 'Request body must be a JSON object.' })
+    })
+
+    it('logs and reports an internal error when the store fails', async () => {
       const { handler, store } = setup()
-      jest.spyOn(store, 'putIfBest').mockRejectedValue(new Error('boom'))
+      const failure = new Error('boom')
+      jest.spyOn(store, 'putIfBest').mockRejectedValue(failure)
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
 
       const result = await handler(submitEvent(submission()))
 
       expect(result.statusCode).toBe(500)
       expect(bodyOf(result)).toEqual({ error: 'internal', message: 'Internal server error' })
+      expect(logged).toHaveBeenCalledWith(expect.anything(), failure)
+      logged.mockRestore()
     })
 
     it('rejects a design that is not an object', async () => {
@@ -379,14 +361,20 @@ describe('Paper Plane Lambda handler', () => {
       expect(result.statusCode).toBe(400)
       expect(bodyOf(result).error).toBe('invalid-player')
     })
+
+    it('rejects a missing body as an invalid request', async () => {
+      const { handler } = setup([storedEntry(0, 42.5, { playerId: PLAYER_ID })])
+
+      const result = await handler(renameEvent(PLAYER_ID, undefined))
+
+      expect(result.statusCode).toBe(400)
+      expect(bodyOf(result)).toEqual({ error: 'invalid-request', message: 'Request body must be a JSON object.' })
+    })
   })
 
   describe('GET /paper-plane/players/{playerId}', () => {
     function entryEvent(playerId: string): APIGatewayProxyEventV2 {
-      return makeEvent('GET /paper-plane/players/{playerId}', {
-        rawPath: `/paper-plane/players/${playerId}`,
-        pathParameters: { playerId },
-      })
+      return apiEvent({ routeKey: 'GET /paper-plane/players/{playerId}', pathParameters: { playerId } })
     }
 
     it('returns the Entry and its Rank, never the raw design or throw', async () => {
@@ -424,10 +412,7 @@ describe('Paper Plane Lambda handler', () => {
 
   describe('GET /paper-plane/entries', () => {
     function listEvent(cursor?: string): APIGatewayProxyEventV2 {
-      return makeEvent('GET /paper-plane/entries', {
-        rawPath: '/paper-plane/entries',
-        queryStringParameters: cursor === undefined ? undefined : { cursor },
-      })
+      return apiEvent({ routeKey: 'GET /paper-plane/entries', queryStringParameters: cursor === undefined ? undefined : { cursor } })
     }
 
     async function walk(handler: ReturnType<typeof setup>['handler']): Promise<Record<string, unknown>[]> {
@@ -510,10 +495,7 @@ describe('Paper Plane Lambda handler', () => {
 
   describe('GET /paper-plane/entries/{entryId}/replay', () => {
     function replayEvent(entryId: string): APIGatewayProxyEventV2 {
-      return makeEvent('GET /paper-plane/entries/{entryId}/replay', {
-        rawPath: `/paper-plane/entries/${entryId}/replay`,
-        pathParameters: { entryId },
-      })
+      return apiEvent({ routeKey: 'GET /paper-plane/entries/{entryId}/replay', pathParameters: { entryId } })
     }
 
     it('flies the stored design and throw again and returns the flight path and silhouette, never the design or throw', async () => {
@@ -702,7 +684,7 @@ describe('Paper Plane Lambda handler', () => {
   it('returns 404 for an unknown route', async () => {
     const { handler } = setup()
 
-    const result = await handler(makeEvent('GET /paper-plane/nowhere'))
+    const result = await handler(apiEvent({ routeKey: 'GET /paper-plane/nowhere' }))
 
     expect(result.statusCode).toBe(404)
   })

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-function block(source: string, header: RegExp): string {
+export function block(source: string, header: RegExp): string {
   const start = source.search(header)
   if (start < 0) throw new Error(`No block matching ${header}`)
   let depth = 0
