@@ -16,15 +16,15 @@
     "recipe-images:orphans": "ts-node scripts/recipe-images-orphans.ts"
   },
   "devDependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1191.0",
-    "@aws-sdk/client-dynamodb": "^3.1191.0",
-    "@aws-sdk/client-s3": "^3.1191.0",
-    "@aws-sdk/client-sts": "^3.1194.0",
-    "@aws-sdk/lib-dynamodb": "^3.1191.0",
-    "@aws-sdk/s3-request-presigner": "^3.1191.0",
-    "@aws-sdk/util-dynamodb": "^3.996.10",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1196.0",
+    "@aws-sdk/client-dynamodb": "^3.1196.0",
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/client-sts": "^3.1196.0",
+    "@aws-sdk/lib-dynamodb": "^3.1196.0",
+    "@aws-sdk/s3-request-presigner": "^3.1196.0",
+    "@aws-sdk/util-dynamodb": "^3.996.11",
     "@eslint/js": "^10.0.1",
-    "@types/aws-lambda": "^8.10.164",
+    "@types/aws-lambda": "^8.10.166",
     "@types/jest": "^30.0.0",
     "@types/node": "26.6.12",
     "aws-sdk-client-mock": "^4.1.0",
@@ -32,18 +32,18 @@
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-import": "^2.32.0",
-    "eslint-plugin-jest": "^29.17.0",
+    "eslint-plugin-jest": "^29.18.3",
     "fflate": "^0.8.4",
-    "globals": "^17.14.0",
+    "globals": "^17.15.1",
     "jest": "^30.5.2",
     "sharp": "^0.35.5",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   },
   "dependencies": {
     "@akli-dev/paper-plane": "0.3.0",
-    "@aws-sdk/client-secrets-manager": "^3.1191.0"
+    "@aws-sdk/client-secrets-manager": "^3.1196.0"
   }
 }
