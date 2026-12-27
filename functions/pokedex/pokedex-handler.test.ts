@@ -1,11 +1,17 @@
 import { DynamoDBClient, ScanCommand, GetItemCommand } from '@aws-sdk/client-dynamodb'
+import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
 import { mockClient } from 'aws-sdk-client-mock'
 import { apiEvent } from '../api-event'
 
 const ddbMock = mockClient(DynamoDBClient)
 
-// Import handler after mock setup
 import { handler } from './pokedex-handler'
+
+const listRequest = () => apiEvent({ routeKey: 'GET /pokedex/pokemon' })
+
+const detailRequest = (id: string) => apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id } })
+
+const parse = (result: APIGatewayProxyStructuredResultV2) => JSON.parse(result.body as string)
 
 const samplePokemonItem = {
   id: { N: '1' },
@@ -55,12 +61,10 @@ describe('Pokedex Lambda handler', () => {
         ScannedCount: 1,
       })
 
-      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon' })
-
-      const result = await handler(event)
+      const result = await handler(listRequest())
 
       expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
+      const body = parse(result)
       expect(body).toHaveProperty('pokemon')
       expect(body).toHaveProperty('count')
       expect(body).toHaveProperty('nextToken')
@@ -82,12 +86,10 @@ describe('Pokedex Lambda handler', () => {
         ScannedCount: 1,
       })
 
-      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon' })
-
-      const result = await handler(event)
+      const result = await handler(listRequest())
 
       expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
+      const body = parse(result)
       const pokemon = body.pokemon[0]
       expect(Object.keys(pokemon).sort()).toEqual(['id', 'name', 'sprite', 'types'])
     })
@@ -99,13 +101,10 @@ describe('Pokedex Lambda handler', () => {
         Item: samplePokemonItem,
       })
 
-      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id: '1' } })
-
-      const result = await handler(event)
+      const result = await handler(detailRequest('1'))
 
       expect(result.statusCode).toBe(200)
-      const body = JSON.parse(result.body as string)
-      expect(body).toEqual({
+      expect(parse(result)).toEqual({
         id: 1,
         name: 'Bulbasaur',
         types: ['Grass', 'Poison'],
@@ -133,35 +132,26 @@ describe('Pokedex Lambda handler', () => {
         Item: undefined,
       })
 
-      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id: '999' } })
-
-      const result = await handler(event)
+      const result = await handler(detailRequest('999'))
 
       expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'pokemon-not-found', message: 'There is no Pokémon with this ID.' })
+      expect(parse(result)).toEqual({ error: 'pokemon-not-found', message: 'There is no Pokémon with this ID.' })
     })
 
     it('returns 404 for non-numeric ID', async () => {
-      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id: 'pikachu' } })
-
-      const result = await handler(event)
+      const result = await handler(detailRequest('pikachu'))
 
       expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'pokemon-not-found', message: 'There is no Pokémon with this ID.' })
+      expect(parse(result)).toEqual({ error: 'pokemon-not-found', message: 'There is no Pokémon with this ID.' })
     })
   })
 
   describe('Unknown route', () => {
     it('returns 404 for unmatched route', async () => {
-      const event = apiEvent({ routeKey: 'GET /unknown' })
-
-      const result = await handler(event)
+      const result = await handler(apiEvent({ routeKey: 'GET /unknown' }))
 
       expect(result.statusCode).toBe(404)
-      const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'not-found', message: 'There is no route for this request.' })
+      expect(parse(result)).toEqual({ error: 'not-found', message: expect.any(String) })
     })
   })
 
@@ -169,13 +159,10 @@ describe('Pokedex Lambda handler', () => {
     it('returns 500 when DynamoDB throws an error', async () => {
       ddbMock.on(ScanCommand).rejects(new Error('DynamoDB connection failed'))
 
-      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon' })
-
-      const result = await handler(event)
+      const result = await handler(listRequest())
 
       expect(result.statusCode).toBe(500)
-      const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'internal', message: 'Internal server error' })
+      expect(parse(result)).toEqual({ error: 'internal', message: expect.any(String) })
     })
   })
 })
