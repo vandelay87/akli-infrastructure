@@ -1,41 +1,11 @@
 import { DynamoDBClient, ScanCommand, GetItemCommand } from '@aws-sdk/client-dynamodb'
-import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import { mockClient } from 'aws-sdk-client-mock'
+import { apiEvent } from '../api-event'
 
 const ddbMock = mockClient(DynamoDBClient)
 
 // Import handler after mock setup
 import { handler } from './pokedex-handler'
-
-function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
-  return {
-    version: '2.0',
-    routeKey: 'GET /pokedex/pokemon',
-    rawPath: '/pokedex/pokemon',
-    rawQueryString: '',
-    headers: {},
-    requestContext: {
-      accountId: '123456789012',
-      apiId: 'test-api',
-      domainName: 'test.execute-api.eu-west-2.amazonaws.com',
-      domainPrefix: 'test',
-      http: {
-        method: 'GET',
-        path: '/pokedex/pokemon',
-        protocol: 'HTTP/1.1',
-        sourceIp: '127.0.0.1',
-        userAgent: 'test',
-      },
-      requestId: 'test-request-id',
-      routeKey: 'GET /pokedex/pokemon',
-      stage: '$default',
-      time: '01/Jan/2026:00:00:00 +0000',
-      timeEpoch: 0,
-    },
-    isBase64Encoded: false,
-    ...overrides,
-  } as APIGatewayProxyEventV2
-}
 
 const samplePokemonItem = {
   id: { N: '1' },
@@ -70,6 +40,11 @@ const samplePokemonScanItem = {
 describe('Pokedex Lambda handler', () => {
   beforeEach(() => {
     ddbMock.reset()
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
   })
 
   describe('GET /pokedex/pokemon', () => {
@@ -80,10 +55,7 @@ describe('Pokedex Lambda handler', () => {
         ScannedCount: 1,
       })
 
-      const event = makeEvent({
-        routeKey: 'GET /pokedex/pokemon',
-        rawPath: '/pokedex/pokemon',
-      })
+      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon' })
 
       const result = await handler(event)
 
@@ -110,10 +82,7 @@ describe('Pokedex Lambda handler', () => {
         ScannedCount: 1,
       })
 
-      const event = makeEvent({
-        routeKey: 'GET /pokedex/pokemon',
-        rawPath: '/pokedex/pokemon',
-      })
+      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon' })
 
       const result = await handler(event)
 
@@ -130,11 +99,7 @@ describe('Pokedex Lambda handler', () => {
         Item: samplePokemonItem,
       })
 
-      const event = makeEvent({
-        routeKey: 'GET /pokedex/pokemon/{id}',
-        rawPath: '/pokedex/pokemon/1',
-        pathParameters: { id: '1' },
-      })
+      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id: '1' } })
 
       const result = await handler(event)
 
@@ -168,46 +133,35 @@ describe('Pokedex Lambda handler', () => {
         Item: undefined,
       })
 
-      const event = makeEvent({
-        routeKey: 'GET /pokedex/pokemon/{id}',
-        rawPath: '/pokedex/pokemon/999',
-        pathParameters: { id: '999' },
-      })
+      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id: '999' } })
 
       const result = await handler(event)
 
       expect(result.statusCode).toBe(404)
       const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'Pokemon not found' })
+      expect(body).toEqual({ error: 'pokemon-not-found', message: 'There is no Pokémon with this ID.' })
     })
 
     it('returns 404 for non-numeric ID', async () => {
-      const event = makeEvent({
-        routeKey: 'GET /pokedex/pokemon/{id}',
-        rawPath: '/pokedex/pokemon/pikachu',
-        pathParameters: { id: 'pikachu' },
-      })
+      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon/{id}', pathParameters: { id: 'pikachu' } })
 
       const result = await handler(event)
 
       expect(result.statusCode).toBe(404)
       const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'Pokemon not found' })
+      expect(body).toEqual({ error: 'pokemon-not-found', message: 'There is no Pokémon with this ID.' })
     })
   })
 
   describe('Unknown route', () => {
     it('returns 404 for unmatched route', async () => {
-      const event = makeEvent({
-        routeKey: 'GET /unknown',
-        rawPath: '/unknown',
-      })
+      const event = apiEvent({ routeKey: 'GET /unknown' })
 
       const result = await handler(event)
 
       expect(result.statusCode).toBe(404)
       const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'Pokemon not found' })
+      expect(body).toEqual({ error: 'not-found', message: 'There is no route for this request.' })
     })
   })
 
@@ -215,16 +169,13 @@ describe('Pokedex Lambda handler', () => {
     it('returns 500 when DynamoDB throws an error', async () => {
       ddbMock.on(ScanCommand).rejects(new Error('DynamoDB connection failed'))
 
-      const event = makeEvent({
-        routeKey: 'GET /pokedex/pokemon',
-        rawPath: '/pokedex/pokemon',
-      })
+      const event = apiEvent({ routeKey: 'GET /pokedex/pokemon' })
 
       const result = await handler(event)
 
       expect(result.statusCode).toBe(500)
       const body = JSON.parse(result.body as string)
-      expect(body).toEqual({ error: 'Internal server error' })
+      expect(body).toEqual({ error: 'internal', message: 'Internal server error' })
     })
   })
 })

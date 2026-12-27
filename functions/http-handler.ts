@@ -69,6 +69,7 @@ export type ErrorCode =
   | 'slug-taken'
   | 'slug-locked'
   | 'conflict'
+  | 'pokemon-not-found'
   | 'invalid-name'
   | 'invalid-player'
   | 'invalid-design'
