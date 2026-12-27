@@ -1,19 +1,11 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { S3Client } from '@aws-sdk/client-s3'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
-import type { Body, HttpResult, Routes } from '../http-handler'
+import type { Routes } from '../http-handler'
 import { createHttpHandler, error, json, missingFields } from '../http-handler'
 import { isValidStepId, type Slot } from './recipe-image'
 import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
 import { createRecipeStore, type RecipeStore } from './recipe-store'
-
-function slotOf({ imageType, stepId }: Body): Slot | HttpResult {
-  if (imageType === 'cover') return { kind: 'cover' }
-  const missing = missingFields({ stepId }, ['stepId'])
-  if (missing) return missing
-  if (typeof stepId !== 'string' || !isValidStepId(stepId)) return error(400, 'invalid-step-id', 'The stepId must be a UUID.')
-  return { kind: 'step', stepId }
-}
 
 export function createRecipeImageRoutes(store: RecipeStore): Routes {
   return {
@@ -23,8 +15,15 @@ export function createRecipeImageRoutes(store: RecipeStore): Routes {
         const missing = missingFields(body, ['recipeId', 'imageType'])
         if (missing) return missing
 
-        const slot = slotOf(body)
-        if (!('kind' in slot)) return slot
+        let slot: Slot
+        if (body.imageType === 'cover') {
+          slot = { kind: 'cover' }
+        } else {
+          const missingStepId = missingFields(body, ['stepId'])
+          if (missingStepId) return missingStepId
+          if (typeof body.stepId !== 'string' || !isValidStepId(body.stepId)) return error(400, 'invalid-step-id', 'The stepId must be a UUID.')
+          slot = { kind: 'step', stepId: body.stepId }
+        }
 
         const result = await store.startImageUpload(String(body.recipeId), slot)
         switch (result.outcome) {

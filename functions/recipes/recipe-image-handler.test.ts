@@ -150,7 +150,10 @@ describe('POST /recipes/images/upload-url', () => {
   it('returns 500 when the store fails', async () => {
     const store: RecipeStore = { ...setup().store, startImageUpload: async () => Promise.reject(new Error('boom')) }
 
-    expect((await createRecipeImageHandler(store)(uploadRequest({ recipeId: RECIPE_ID, imageType: 'cover' }))).statusCode).toBe(500)
+    expect(await requestUpload(createRecipeImageHandler(store), { recipeId: RECIPE_ID, imageType: 'cover' })).toEqual({
+      statusCode: 500,
+      body: { error: 'internal', message: expect.any(String) },
+    })
   })
 })
 
@@ -158,6 +161,11 @@ describe('Unknown route', () => {
   it('returns 404', async () => {
     const { handler } = setup()
 
-    expect((await handler(apiEvent({ routeKey: 'GET /unknown' }))).statusCode).toBe(404)
+    const result = await handler(apiEvent({ routeKey: 'GET /unknown' }))
+
+    expect({ statusCode: result.statusCode, body: JSON.parse(result.body as string) }).toEqual({
+      statusCode: 404,
+      body: { error: 'not-found', message: expect.any(String) },
+    })
   })
 })
