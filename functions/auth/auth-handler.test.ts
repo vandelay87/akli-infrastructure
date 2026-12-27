@@ -21,6 +21,8 @@ function notAuthorized(): Error {
   return failure
 }
 
+const login = (password: string) => apiEvent({ routeKey: 'POST /auth/login', body: { email: 'user@example.com', password } })
+
 const changePassword = (headers: Record<string, string> = { authorization: 'Bearer mock-access-token' }, body: unknown = { previousPassword: 'OldP@ss1!', proposedPassword: 'NewP@ss2!' }) =>
   apiEvent({ routeKey: 'POST /auth/change-password', claims: USER, headers, body })
 
@@ -40,7 +42,7 @@ describe('Auth Lambda handler', () => {
         AuthenticationResult: { AccessToken: 'mock-access-token', IdToken: 'mock-id-token', RefreshToken: 'mock-refresh-token' },
       })
 
-      const result = await handler(apiEvent({ routeKey: 'POST /auth/login', body: { email: 'user@example.com', password: 'P@ssw0rd!' } }))
+      const result = await handler(login('P@ssw0rd!'))
 
       expect(result.statusCode).toBe(200)
       expect(parse(result)).toEqual({ accessToken: 'mock-access-token', idToken: 'mock-id-token', refreshToken: 'mock-refresh-token' })
@@ -49,7 +51,7 @@ describe('Auth Lambda handler', () => {
     it('returns 401 invalid-credentials when Cognito rejects the credentials', async () => {
       cognitoMock.on(InitiateAuthCommand).rejects(notAuthorized())
 
-      const result = await handler(apiEvent({ routeKey: 'POST /auth/login', body: { email: 'user@example.com', password: 'wrong-password' } }))
+      const result = await handler(login('wrong-password'))
 
       expect(result.statusCode).toBe(401)
       expect(parse(result)).toEqual({ error: 'invalid-credentials', message: expect.any(String) })
@@ -58,7 +60,7 @@ describe('Auth Lambda handler', () => {
     it('returns 200 with challengeName and session when NEW_PASSWORD_REQUIRED', async () => {
       cognitoMock.on(InitiateAuthCommand).resolves({ ChallengeName: 'NEW_PASSWORD_REQUIRED', Session: 'mock-session-token' })
 
-      const result = await handler(apiEvent({ routeKey: 'POST /auth/login', body: { email: 'user@example.com', password: 'TempPass1!' } }))
+      const result = await handler(login('TempPass1!'))
 
       expect(result.statusCode).toBe(200)
       expect(parse(result)).toEqual({ challengeName: 'NEW_PASSWORD_REQUIRED', session: 'mock-session-token' })
@@ -74,7 +76,7 @@ describe('Auth Lambda handler', () => {
     it('returns 500 internal when Cognito sends neither tokens nor a challenge', async () => {
       cognitoMock.on(InitiateAuthCommand).resolves({})
 
-      const result = await handler(apiEvent({ routeKey: 'POST /auth/login', body: { email: 'user@example.com', password: 'P@ssw0rd!' } }))
+      const result = await handler(login('P@ssw0rd!'))
 
       expect(result.statusCode).toBe(500)
       expect(parse(result)).toEqual({ error: 'internal', message: expect.any(String) })

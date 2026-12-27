@@ -11,7 +11,7 @@ import { createHttpHandler, error, json } from '../http-handler'
 const cognito = new CognitoIdentityProviderClient({})
 const CLIENT_ID = process.env.USER_POOL_CLIENT_ID ?? ''
 
-const invalidCredentials = () => error(401, 'invalid-credentials', 'The email or password is incorrect.')
+const invalidCredentials = (message: string) => error(401, 'invalid-credentials', message)
 
 function missingFields(body: Body, fields: string[]): HttpResult | undefined {
   const missing = fields.filter((field) => !body[field])
@@ -29,9 +29,14 @@ async function unlessNotAuthorized<T>(request: Promise<T>): Promise<T | undefine
   }
 }
 
-function tokens(result: AuthenticationResultType | undefined): AuthenticationResultType {
+function requireAuthResult(result: AuthenticationResultType | undefined): AuthenticationResultType {
   if (!result) throw new Error('Cognito returned no authentication result')
   return result
+}
+
+function sessionTokens(result: AuthenticationResultType | undefined): HttpResult {
+  const { AccessToken, IdToken, RefreshToken } = requireAuthResult(result)
+  return json(200, { accessToken: AccessToken, idToken: IdToken, refreshToken: RefreshToken })
 }
 
 export const routes: Routes = {
@@ -49,14 +54,13 @@ export const routes: Routes = {
           }),
         ),
       )
-      if (!response) return invalidCredentials()
+      if (!response) return invalidCredentials('The email or password is incorrect.')
 
       if (response.ChallengeName === 'NEW_PASSWORD_REQUIRED') {
         return json(200, { challengeName: response.ChallengeName, session: response.Session })
       }
 
-      const { AccessToken, IdToken, RefreshToken } = tokens(response.AuthenticationResult)
-      return json(200, { accessToken: AccessToken, idToken: IdToken, refreshToken: RefreshToken })
+      return sessionTokens(response.AuthenticationResult)
     },
   },
 
@@ -75,10 +79,9 @@ export const routes: Routes = {
           }),
         ),
       )
-      if (!response) return invalidCredentials()
+      if (!response) return invalidCredentials('This session has expired. Sign in again.')
 
-      const { AccessToken, IdToken, RefreshToken } = tokens(response.AuthenticationResult)
-      return json(200, { accessToken: AccessToken, idToken: IdToken, refreshToken: RefreshToken })
+      return sessionTokens(response.AuthenticationResult)
     },
   },
 
@@ -96,9 +99,9 @@ export const routes: Routes = {
           }),
         ),
       )
-      if (!response) return invalidCredentials()
+      if (!response) return invalidCredentials('This session has expired. Sign in again.')
 
-      const { AccessToken, IdToken } = tokens(response.AuthenticationResult)
+      const { AccessToken, IdToken } = requireAuthResult(response.AuthenticationResult)
       return json(200, { accessToken: AccessToken, idToken: IdToken })
     },
   },
@@ -121,7 +124,7 @@ export const routes: Routes = {
           }),
         ),
       )
-      if (!response) return invalidCredentials()
+      if (!response) return invalidCredentials('The current password is incorrect.')
 
       return json(200, { message: 'Password changed successfully' })
     },
