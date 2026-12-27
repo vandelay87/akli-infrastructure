@@ -49,6 +49,8 @@ const INVALID_FIELD_MESSAGES: Record<InvalidFieldCode, (field: string) => string
   'duplicate-step-id': () => 'Two steps share a stepId.',
 }
 
+const invalidField = (code: InvalidFieldCode, field: string) => error(400, code, INVALID_FIELD_MESSAGES[code](field), { field })
+
 const slugTaken = (slug: unknown) => error(409, 'slug-taken', `Slug "${String(slug)}" is already in use.`)
 
 /** A route only an admin may call. */
@@ -102,7 +104,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
 
     'POST /recipes/drafts': adminOnly(async ({ body, claims }) => {
       const slug = typeof body.slug === 'string' ? body.slug : undefined
-      if (slug !== undefined && !isValidSlug(slug)) return error(400, 'invalid-slug', INVALID_FIELD_MESSAGES['invalid-slug'](''))
+      if (slug !== undefined && !isValidSlug(slug)) return invalidField('invalid-slug', 'slug')
 
       const result = await store.create({ slug, author: { id: claims.sub, name: claims.name ?? claims.email ?? '' } })
       if (result.outcome === 'slug_taken') return slugTaken(slug)
@@ -118,7 +120,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
         case 'not_found':
           return recipeNotFound()
         case 'invalid_field':
-          return error(400, result.code, INVALID_FIELD_MESSAGES[result.code](result.field), { field: result.field })
+          return invalidField(result.code, result.field)
         case 'slug_taken':
           return slugTaken(body.slug)
         case 'slug_locked':

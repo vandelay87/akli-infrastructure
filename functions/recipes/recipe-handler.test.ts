@@ -503,7 +503,7 @@ describe('Recipe lifecycle routes', () => {
       const { statusCode, body } = await setup().call('POST /recipes/drafts', { body: { slug } })
 
       expect(statusCode).toBe(400)
-      expect(body).toEqual({ error: 'invalid-slug', message: expect.any(String) })
+      expect(body).toEqual({ error: 'invalid-slug', message: expect.any(String), field: 'slug' })
     })
 
     it('returns 409 slug-taken when a live recipe holds the slug', async () => {
