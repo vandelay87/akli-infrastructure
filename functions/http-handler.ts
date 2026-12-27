@@ -65,6 +65,7 @@ export type ErrorCode =
   | 'duplicate-step-id'
   | 'incomplete-recipe'
   | 'recipe-not-found'
+  | 'step-not-found'
   | 'slug-taken'
   | 'slug-locked'
   | 'conflict'
