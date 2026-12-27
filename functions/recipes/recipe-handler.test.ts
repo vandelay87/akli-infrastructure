@@ -8,7 +8,7 @@ import { createRecipeStore } from './recipe-store'
 const CONTRIBUTOR: ApiEventClaims = { sub: 'contributor-user-id', email: 'contributor@example.com', name: 'Test Contributor', groups: ['contributor'] }
 const ADMIN: ApiEventClaims = { sub: 'admin-user-id', email: 'admin@example.com', name: 'Admin User', groups: ['admin'] }
 
-const parse = (result: APIGatewayProxyStructuredResultV2) => ({ statusCode: result.statusCode, body: JSON.parse(result.body as string), raw: result.body as string })
+const response = (result: APIGatewayProxyStructuredResultV2) => ({ statusCode: result.statusCode, body: JSON.parse(result.body as string), raw: result.body as string })
 
 const RECIPE_NOT_FOUND = { error: 'recipe-not-found', message: expect.any(String) }
 const FORBIDDEN = { error: 'forbidden', message: expect.any(String) }
@@ -66,7 +66,7 @@ describe('PATCH /recipes/{id}', () => {
   function setupWith(persistence: RecipePersistence) {
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
     return async function patch(body: unknown, { claims = ADMIN, id = 'recipe-uuid-1' }: { claims?: ApiEventClaims; id?: string } = {}) {
-      return parse(await routes(apiEvent({ routeKey: 'PATCH /recipes/{id}', claims, pathParameters: { id }, body })))
+      return response(await routes(apiEvent({ routeKey: 'PATCH /recipes/{id}', claims, pathParameters: { id }, body })))
     }
   }
 
@@ -241,7 +241,7 @@ describe('Recipe read routes', () => {
     routeKey: string,
     { claims, pathParameters }: { claims?: ApiEventClaims; pathParameters?: Record<string, string> } = {},
   ) {
-    return parse(await routeHandler(apiEvent({ routeKey, claims, pathParameters })))
+    return response(await routeHandler(apiEvent({ routeKey, claims, pathParameters })))
   }
 
   describe('GET /recipes', () => {
@@ -317,6 +317,12 @@ describe('Recipe read routes', () => {
 
       expect(statusCode).toBe(404)
       expect(body).toEqual(RECIPE_NOT_FOUND)
+    })
+
+    it('returns 400 missing-fields when no slug comes with the request', async () => {
+      expect(await get(handlerWith(), 'GET /recipes/{slug}')).toEqual(
+        expect.objectContaining({ statusCode: 400, body: { error: 'missing-fields', message: 'slug is required.', fields: ['slug'] } }),
+      )
     })
 
     it('returns 404 for an unknown slug', async () => {
@@ -447,7 +453,7 @@ describe('Recipe lifecycle routes', () => {
     const persistence = createInMemoryRecipePersistence(rows)
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
     async function call(routeKey: string, { claims = ADMIN, id, body }: { claims?: ApiEventClaims; id?: string; body?: unknown } = {}) {
-      return parse(await routes(apiEvent({ routeKey, claims, pathParameters: id ? { id } : undefined, body })))
+      return response(await routes(apiEvent({ routeKey, claims, pathParameters: id ? { id } : undefined, body })))
     }
     return { persistence, call }
   }

@@ -26,7 +26,7 @@ export type PublishOutcome = ReadOutcome | { readonly outcome: 'invalid'; readon
 
 export type DeleteOutcome = { readonly outcome: 'ok' } | { readonly outcome: 'not_found' }
 
-type InvalidFieldCode = 'invalid-field' | 'invalid-slug' | 'invalid-step-id' | 'duplicate-step-id'
+export type InvalidFieldCode = 'invalid-field' | 'invalid-slug' | 'invalid-step-id' | 'duplicate-step-id'
 
 export type PatchOutcome =
   | ReadOutcome

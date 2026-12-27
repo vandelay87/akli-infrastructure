@@ -6,7 +6,7 @@ import { createHttpHandler, error, hasGroup, json } from '../http-handler'
 import { isValidSlug } from './recipe-image'
 import type { Recipe } from './recipe-persistence'
 import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
-import { createRecipeStore, type RecipeStore } from './recipe-store'
+import { createRecipeStore, type InvalidFieldCode, type ReadOutcome, type RecipeStore } from './recipe-store'
 
 const s3Client = new S3Client({})
 
@@ -40,6 +40,15 @@ const isAdmin = (claims: Claims) => hasGroup(claims, ADMIN_GROUP)
 
 const recipeNotFound = () => error(404, 'recipe-not-found', 'There is no such recipe.')
 
+const recipeOrNotFound = (result: ReadOutcome) => (result.outcome === 'not_found' ? recipeNotFound() : json(200, recipeBody(result.recipe)))
+
+const INVALID_FIELD_MESSAGES: Record<InvalidFieldCode, (field: string) => string> = {
+  'invalid-field': (field) => `The ${field} field has the wrong type.`,
+  'invalid-slug': () => 'The slug must be lowercase words joined by hyphens.',
+  'invalid-step-id': () => 'Every step needs a UUID stepId.',
+  'duplicate-step-id': () => 'Two steps share a stepId.',
+}
+
 const slugTaken = (slug: unknown) => error(409, 'slug-taken', `Slug "${String(slug)}" is already in use.`)
 
 /** A route only an admin may call. */
@@ -50,7 +59,6 @@ function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>): Aut
   }
 }
 
-/** A route that reads the `{name}` path parameter, with `400 missing-fields` when there is none. */
 function withPathParameter<R extends RouteRequest>(name: string, run: (request: R, value: string) => Promise<HttpResult>) {
   return async (request: R): Promise<HttpResult> => {
     const value = request.event.pathParameters?.[name]
@@ -59,7 +67,6 @@ function withPathParameter<R extends RouteRequest>(name: string, run: (request: 
 }
 
 export function createRecipeRoutes(store: RecipeStore): Routes {
-  /** A route only the recipe's author or an admin may call, once the recipe is found. */
   const ownerOrAdmin = (run: (request: AuthRouteRequest, id: string) => Promise<HttpResult>): AuthRoute => ({
     auth: true,
     run: withPathParameter('id', async (request: AuthRouteRequest, id) => {
@@ -79,8 +86,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
 
     'GET /recipes/{slug}': {
       run: withPathParameter('slug', async (_, slug) => {
-        const result = await store.getPublishedBySlug(slug)
-        return result.outcome === 'not_found' ? recipeNotFound() : json(200, recipeBody(result.recipe))
+        return recipeOrNotFound(await store.getPublishedBySlug(slug))
       }),
     },
 
@@ -88,8 +94,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
 
     'GET /recipes/admin/{id}': adminOnly(
       withPathParameter('id', async (_, id) => {
-        const result = await store.getById(id)
-        return result.outcome === 'not_found' ? recipeNotFound() : json(200, recipeBody(result.recipe))
+        return recipeOrNotFound(await store.getById(id))
       }),
     ),
 
@@ -97,7 +102,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
 
     'POST /recipes/drafts': adminOnly(async ({ body, claims }) => {
       const slug = typeof body.slug === 'string' ? body.slug : undefined
-      if (slug !== undefined && !isValidSlug(slug)) return error(400, 'invalid-slug', 'The slug must be lowercase words joined by hyphens.')
+      if (slug !== undefined && !isValidSlug(slug)) return error(400, 'invalid-slug', INVALID_FIELD_MESSAGES['invalid-slug'](''))
 
       const result = await store.create({ slug, author: { id: claims.sub, name: claims.name ?? claims.email ?? '' } })
       if (result.outcome === 'slug_taken') return slugTaken(slug)
@@ -113,7 +118,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
         case 'not_found':
           return recipeNotFound()
         case 'invalid_field':
-          return error(400, result.code, `The ${result.field} field is invalid.`, { field: result.field })
+          return error(400, result.code, INVALID_FIELD_MESSAGES[result.code](result.field), { field: result.field })
         case 'slug_taken':
           return slugTaken(body.slug)
         case 'slug_locked':
@@ -134,8 +139,7 @@ export function createRecipeRoutes(store: RecipeStore): Routes {
 
     'PATCH /recipes/{id}/unpublish': adminOnly(
       withPathParameter('id', async (_, id) => {
-        const result = await store.unpublish(id)
-        return result.outcome === 'not_found' ? recipeNotFound() : json(200, recipeBody(result.recipe))
+        return recipeOrNotFound(await store.unpublish(id))
       }),
     ),
 
