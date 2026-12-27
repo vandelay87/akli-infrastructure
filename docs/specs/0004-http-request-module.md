@@ -68,7 +68,7 @@ Every error body is `{ error, message }`, plus the extra fields listed. The tabl
 | 403 | `forbidden` | auth-admin, recipes | | `Forbidden` |
 | 409 | `user-exists` | auth-admin | | Cognito's `UsernameExistsException` falling through to 500 |
 | 400 | `invalid-slug` | recipes | `field` | `invalid_slug` |
-| 400 | `invalid-field` | recipes | `field` | `invalid_field` |
+| 400 | `invalid-field` | recipes, recipe images | `field` | `invalid_field`; recipe images accepting any `imageType` as a step and any `recipeId` |
 | 400 | `invalid-step-id` | recipes, recipe images | `field` on PATCH | `invalid_stepId` |
 | 400 | `duplicate-step-id` | recipes | `field` | `duplicate_stepId` |
 | 400 | `incomplete-recipe` | recipes publish | `fields` (the current `errors` object) | `{ errors }` |
@@ -92,7 +92,7 @@ Every error body is `{ error, message }`, plus the extra fields listed. The tabl
 - **`auth-handler`** maps `NotAuthorizedException` to `401 invalid-credentials` inside its route functions, not in a catch-all. An unexpected Cognito response throws, so the module returns `500 internal`. `POST /auth/change-password` is `auth: true` and still reads the raw access token from the header.
 - **`auth-admin-handler`** routes are all `auth: true`. Each checks `hasGroup(claims, 'admin')` and returns `403 forbidden` otherwise. `POST /auth/users` maps `UsernameExistsException` to `409 user-exists`.
 - **`recipe-handler`**: the `/me`, `/recipes/admin`, `/recipes/drafts` and `/recipes/{id}…` routes are `auth: true`. The unreachable `401` checks are deleted. A Draft's author comes from `claims.sub` and `claims.name ?? claims.email`, as today.
-- **`recipe-image-handler`**: `POST /recipes/images/upload-url` is `auth: true`.
+- **`recipe-image-handler`**: `POST /recipes/images/upload-url` is `auth: true`. A `recipeId` that isn't a string, or an `imageType` other than `cover` or `step`, returns `400 invalid-field` with that `field`.
 - **`pokedex-handler`** has two public routes. Its success bodies don't change.
 - **`paper-plane-handler`**: `POST /paper-plane/submissions` and `PUT /paper-plane/players/{playerId}/name` are `body: 'required'`, so a missing body still returns `400 invalid-request` and not `409 version-mismatch`. Its codes and messages don't change.
 

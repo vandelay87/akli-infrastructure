@@ -1,16 +1,10 @@
-import type { APIGatewayProxyEventV2 } from 'aws-lambda'
+import { apiEvent, type ApiEventClaims } from '../api-event'
 import { createRecipeImageHandler } from './recipe-image-handler'
 import type { RecipeRow } from './recipe-persistence'
 import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
 import { createRecipeStore, UPLOAD_URL_SECONDS, type RecipeStore } from './recipe-store'
 
-function fakeJwt(payload: Record<string, unknown>): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  return `${header}.${body}.fake-signature`
-}
-
-const contributorToken = fakeJwt({ 'cognito:groups': ['contributor'], sub: 'contributor-user-id', email: 'contributor@example.com', name: 'Test Contributor' })
+const CONTRIBUTOR: ApiEventClaims = { sub: 'contributor-user-id', email: 'contributor@example.com', name: 'Test Contributor', groups: ['contributor'] }
 
 const NOW = new Date('2026-12-19T12:00:00Z')
 const NOW_SECONDS = NOW.getTime() / 1000
@@ -39,23 +33,13 @@ function setup(...rows: RecipeRow[]) {
   return { store, handler: createRecipeImageHandler(store) }
 }
 
-function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
-  return {
-    version: '2.0',
-    routeKey: 'POST /recipes/images/upload-url',
-    rawPath: '/recipes/images/upload-url',
-    rawQueryString: '',
-    headers: { authorization: `Bearer ${contributorToken}` },
-    isBase64Encoded: false,
-    ...overrides,
-  } as APIGatewayProxyEventV2
-}
+const ROUTE = 'POST /recipes/images/upload-url'
 
-const uploadRequest = (body: Record<string, unknown>) => makeEvent({ body: JSON.stringify(body) })
+const uploadRequest = (body: unknown) => apiEvent({ routeKey: ROUTE, body, claims: CONTRIBUTOR })
 
 const expectedUrl = (key: string) => `memory://${key}?expiresIn=${UPLOAD_URL_SECONDS}`
 
-async function requestUpload(handler: ReturnType<typeof createRecipeImageHandler>, body: Record<string, unknown>) {
+async function requestUpload(handler: ReturnType<typeof createRecipeImageHandler>, body: unknown) {
   const result = await handler(uploadRequest(body))
   return { statusCode: result.statusCode, body: JSON.parse(result.body as string) as Record<string, unknown> }
 }
@@ -101,22 +85,25 @@ describe('POST /recipes/images/upload-url', () => {
 
     expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step' })).toEqual({
       statusCode: 400,
-      body: { error: 'stepId is required for step images' },
+      body: { error: 'missing-fields', message: expect.any(String), fields: ['stepId'] },
     })
   })
 
-  it.each([['not-a-uuid'], ['12345'], ['00000000-0000-0000-0000-000000000000']])('returns 400 invalid_stepId for %s', async (stepId) => {
+  it.each([['not-a-uuid'], ['12345'], ['00000000-0000-0000-0000-000000000000']])('returns 400 invalid-step-id for %s', async (stepId) => {
     const { handler } = setup(recipeRow())
 
-    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step', stepId })).toEqual({ statusCode: 400, body: { error: 'invalid_stepId' } })
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step', stepId })).toEqual({
+      statusCode: 400,
+      body: { error: 'invalid-step-id', message: expect.any(String) },
+    })
   })
 
-  it("returns 404 step_not_found for a step the recipe doesn't have", async () => {
+  it("returns 404 step-not-found for a step the recipe doesn't have", async () => {
     const { handler } = setup(recipeRow())
 
     expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_NOT_IN_RECIPE })).toEqual({
       statusCode: 404,
-      body: { error: 'step_not_found' },
+      body: { error: 'step-not-found', message: expect.any(String) },
     })
   })
 
@@ -124,44 +111,67 @@ describe('POST /recipes/images/upload-url', () => {
     ['a missing recipe', []],
     ['an expired Draft', [recipeRow({ status: 'draft', ttl: NOW_SECONDS - 1 })]],
     ['a recipe with no slug', [recipeRow({ slug: undefined })]],
-  ])('returns 404 for %s', async (_, rows) => {
+  ])('returns 404 recipe-not-found for %s', async (_, rows) => {
     const { handler } = setup(...rows)
 
     for (const body of [
       { recipeId: RECIPE_ID, imageType: 'cover' },
       { recipeId: RECIPE_ID, imageType: 'step', stepId: STEP_ID_A },
     ]) {
-      expect(await requestUpload(handler, body)).toEqual({ statusCode: 404, body: { error: 'Recipe not found' } })
+      expect(await requestUpload(handler, body)).toEqual({ statusCode: 404, body: { error: 'recipe-not-found', message: expect.any(String) } })
     }
   })
 
   it('returns 409 conflict when the slug changes while the upload is being recorded', async () => {
     const store: RecipeStore = { ...setup().store, startImageUpload: async () => ({ outcome: 'conflict' }) }
 
-    expect((await createRecipeImageHandler(store)(uploadRequest({ recipeId: RECIPE_ID, imageType: 'cover' }))).statusCode).toBe(409)
-  })
-
-  it('returns 401 without a bearer token', async () => {
-    const { handler } = setup(recipeRow())
-
-    const result = await handler(makeEvent({ headers: {}, body: JSON.stringify({ recipeId: RECIPE_ID, imageType: 'cover' }) }))
-
-    expect(result.statusCode).toBe(401)
+    expect(await requestUpload(createRecipeImageHandler(store), { recipeId: RECIPE_ID, imageType: 'cover' })).toEqual({
+      statusCode: 409,
+      body: { error: 'conflict', message: expect.any(String) },
+    })
   })
 
   it.each([
-    ['recipeId', { imageType: 'cover' }],
-    ['imageType', { recipeId: RECIPE_ID }],
-  ])('returns 400 without %s', async (_, body) => {
+    [['recipeId'], { imageType: 'cover' }],
+    [['imageType'], { recipeId: RECIPE_ID }],
+    [['recipeId', 'imageType'], {}],
+  ])('returns 400 missing-fields naming %j', async (fields, body) => {
     const { handler } = setup(recipeRow())
 
-    expect((await requestUpload(handler, body)).statusCode).toBe(400)
+    expect(await requestUpload(handler, body)).toEqual({ statusCode: 400, body: { error: 'missing-fields', message: expect.any(String), fields } })
+  })
+
+  it.each([['banana'], ['Cover'], [7]])('returns 400 invalid-field for imageType %j', async (imageType) => {
+    const { handler } = setup(recipeRow())
+
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType, stepId: STEP_ID_A })).toEqual({
+      statusCode: 400,
+      body: { error: 'invalid-field', message: expect.any(String), field: 'imageType' },
+    })
+  })
+
+  it.each([[5], [true], [{ id: RECIPE_ID }], [[RECIPE_ID]]])('returns 400 invalid-field for recipeId %j', async (recipeId) => {
+    const { handler } = setup(recipeRow())
+
+    expect(await requestUpload(handler, { recipeId, imageType: 'cover' })).toEqual({
+      statusCode: 400,
+      body: { error: 'invalid-field', message: expect.any(String), field: 'recipeId' },
+    })
+  })
+
+  it('returns 400 invalid-request for a malformed body', async () => {
+    const { handler } = setup(recipeRow())
+
+    expect(await requestUpload(handler, '{not json')).toEqual({ statusCode: 400, body: { error: 'invalid-request', message: expect.any(String) } })
   })
 
   it('returns 500 when the store fails', async () => {
     const store: RecipeStore = { ...setup().store, startImageUpload: async () => Promise.reject(new Error('boom')) }
 
-    expect((await createRecipeImageHandler(store)(uploadRequest({ recipeId: RECIPE_ID, imageType: 'cover' }))).statusCode).toBe(500)
+    expect(await requestUpload(createRecipeImageHandler(store), { recipeId: RECIPE_ID, imageType: 'cover' })).toEqual({
+      statusCode: 500,
+      body: { error: 'internal', message: expect.any(String) },
+    })
   })
 })
 
@@ -169,6 +179,11 @@ describe('Unknown route', () => {
   it('returns 404', async () => {
     const { handler } = setup()
 
-    expect((await handler(makeEvent({ routeKey: 'GET /unknown' }))).statusCode).toBe(404)
+    const result = await handler(apiEvent({ routeKey: 'GET /unknown' }))
+
+    expect({ statusCode: result.statusCode, body: JSON.parse(result.body as string) }).toEqual({
+      statusCode: 404,
+      body: { error: 'not-found', message: expect.any(String) },
+    })
   })
 })

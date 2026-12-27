@@ -4,6 +4,7 @@ import { routes as authRoutes } from './auth/auth-handler'
 import type { Routes } from './http-handler'
 import { routes as paperPlaneRoutes } from './paper-plane/paper-plane-handler'
 import { routes as recipeRoutes } from './recipes/recipe-handler'
+import { routes as recipeImageRoutes } from './recipes/recipe-image-handler'
 import { terraformRoutes } from './terraform-routes'
 
 const PROD = join(__dirname, '..', 'terraform', 'prod')
@@ -14,6 +15,7 @@ const HANDLERS: Record<string, Routes> = {
   'auth-handler': authRoutes,
   'paper-plane-handler': paperPlaneRoutes,
   'recipes-handler': recipeRoutes,
+  'recipes-image-handler': recipeImageRoutes,
 }
 
 const terraform = terraformRoutes(PROD)
