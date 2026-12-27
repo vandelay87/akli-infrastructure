@@ -1,130 +1,134 @@
+import type { AuthenticationResultType } from '@aws-sdk/client-cognito-identity-provider'
 import {
+  ChangePasswordCommand,
   CognitoIdentityProviderClient,
   InitiateAuthCommand,
   RespondToAuthChallengeCommand,
-  ChangePasswordCommand,
 } from '@aws-sdk/client-cognito-identity-provider'
-import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
+import type { Body, HttpResult, Routes } from '../http-handler'
+import { createHttpHandler, error, json } from '../http-handler'
 
 const cognito = new CognitoIdentityProviderClient({})
 const CLIENT_ID = process.env.USER_POOL_CLIENT_ID ?? ''
 
-function json(statusCode: number, body: Record<string, unknown>): APIGatewayProxyStructuredResultV2 {
-  return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+const invalidCredentials = (message: string) => error(401, 'invalid-credentials', message)
+
+function missingFields(body: Body, fields: string[]): HttpResult | undefined {
+  const missing = fields.filter((field) => !body[field])
+  if (missing.length === 0) return undefined
+  return error(400, 'missing-fields', `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.`, { fields: missing })
 }
 
-export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+/** Cognito's response, or undefined when it rejects the credentials. */
+async function unlessNotAuthorized<T>(request: Promise<T>): Promise<T | undefined> {
   try {
-    switch (event.routeKey) {
-      case 'POST /auth/login':
-        return await handleLogin(event)
-      case 'POST /auth/confirm-new-password':
-        return await handleConfirmNewPassword(event)
-      case 'POST /auth/refresh':
-        return await handleRefresh(event)
-      case 'POST /auth/change-password':
-        return await handleChangePassword(event)
-      default:
-        return json(404, { error: 'Not found' })
-    }
-  } catch (error: unknown) {
-    if (error instanceof Error && error.name === 'NotAuthorizedException') {
-      return json(401, { error: 'Invalid credentials' })
-    }
-    return json(500, { error: 'Internal server error' })
+    return await request
+  } catch (failure) {
+    if (failure instanceof Error && failure.name === 'NotAuthorizedException') return undefined
+    throw failure
   }
 }
 
-async function handleLogin(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const { email, password } = JSON.parse(event.body ?? '{}')
-  if (!email || !password) return json(400, { error: 'email and password are required' })
-
-  const response = await cognito.send(
-    new InitiateAuthCommand({
-      AuthFlow: 'USER_PASSWORD_AUTH',
-      ClientId: CLIENT_ID,
-      AuthParameters: { USERNAME: email, PASSWORD: password },
-    }),
-  )
-
-  if (response.ChallengeName === 'NEW_PASSWORD_REQUIRED') {
-    return json(200, {
-      challengeName: response.ChallengeName,
-      session: response.Session,
-    })
-  }
-
-  if (!response.AuthenticationResult) {
-    return json(500, { error: 'Unexpected response' })
-  }
-
-  return json(200, {
-    accessToken: response.AuthenticationResult.AccessToken,
-    idToken: response.AuthenticationResult.IdToken,
-    refreshToken: response.AuthenticationResult.RefreshToken,
-  })
+function requireAuthResult(result: AuthenticationResultType | undefined): AuthenticationResultType {
+  if (!result) throw new Error('Cognito returned no authentication result')
+  return result
 }
 
-async function handleConfirmNewPassword(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const { email, newPassword, session } = JSON.parse(event.body ?? '{}')
-  if (!email || !newPassword || !session) return json(400, { error: 'email, newPassword, and session are required' })
-
-  const response = await cognito.send(
-    new RespondToAuthChallengeCommand({
-      ClientId: CLIENT_ID,
-      ChallengeName: 'NEW_PASSWORD_REQUIRED',
-      Session: session,
-      ChallengeResponses: { USERNAME: email, NEW_PASSWORD: newPassword },
-    }),
-  )
-
-  if (!response.AuthenticationResult) {
-    return json(500, { error: 'Unexpected response' })
-  }
-
-  return json(200, {
-    accessToken: response.AuthenticationResult.AccessToken,
-    idToken: response.AuthenticationResult.IdToken,
-    refreshToken: response.AuthenticationResult.RefreshToken,
-  })
+function sessionTokens(result: AuthenticationResultType | undefined): HttpResult {
+  const { AccessToken, IdToken, RefreshToken } = requireAuthResult(result)
+  return json(200, { accessToken: AccessToken, idToken: IdToken, refreshToken: RefreshToken })
 }
 
-async function handleRefresh(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const { refreshToken } = JSON.parse(event.body ?? '{}')
-  if (!refreshToken) return json(400, { error: 'refreshToken is required' })
+export const routes: Routes = {
+  'POST /auth/login': {
+    run: async ({ body }) => {
+      const missing = missingFields(body, ['email', 'password'])
+      if (missing) return missing
 
-  const response = await cognito.send(
-    new InitiateAuthCommand({
-      AuthFlow: 'REFRESH_TOKEN_AUTH',
-      ClientId: CLIENT_ID,
-      AuthParameters: { REFRESH_TOKEN: refreshToken },
-    }),
-  )
+      const response = await unlessNotAuthorized(
+        cognito.send(
+          new InitiateAuthCommand({
+            AuthFlow: 'USER_PASSWORD_AUTH',
+            ClientId: CLIENT_ID,
+            AuthParameters: { USERNAME: String(body.email), PASSWORD: String(body.password) },
+          }),
+        ),
+      )
+      if (!response) return invalidCredentials('The email or password is incorrect.')
 
-  if (!response.AuthenticationResult) {
-    return json(500, { error: 'Unexpected response' })
-  }
+      if (response.ChallengeName === 'NEW_PASSWORD_REQUIRED') {
+        return json(200, { challengeName: response.ChallengeName, session: response.Session })
+      }
 
-  return json(200, {
-    accessToken: response.AuthenticationResult.AccessToken,
-    idToken: response.AuthenticationResult.IdToken,
-  })
+      return sessionTokens(response.AuthenticationResult)
+    },
+  },
+
+  'POST /auth/confirm-new-password': {
+    run: async ({ body }) => {
+      const missing = missingFields(body, ['email', 'newPassword', 'session'])
+      if (missing) return missing
+
+      const response = await unlessNotAuthorized(
+        cognito.send(
+          new RespondToAuthChallengeCommand({
+            ClientId: CLIENT_ID,
+            ChallengeName: 'NEW_PASSWORD_REQUIRED',
+            Session: String(body.session),
+            ChallengeResponses: { USERNAME: String(body.email), NEW_PASSWORD: String(body.newPassword) },
+          }),
+        ),
+      )
+      if (!response) return invalidCredentials('This session has expired. Sign in again.')
+
+      return sessionTokens(response.AuthenticationResult)
+    },
+  },
+
+  'POST /auth/refresh': {
+    run: async ({ body }) => {
+      const missing = missingFields(body, ['refreshToken'])
+      if (missing) return missing
+
+      const response = await unlessNotAuthorized(
+        cognito.send(
+          new InitiateAuthCommand({
+            AuthFlow: 'REFRESH_TOKEN_AUTH',
+            ClientId: CLIENT_ID,
+            AuthParameters: { REFRESH_TOKEN: String(body.refreshToken) },
+          }),
+        ),
+      )
+      if (!response) return invalidCredentials('This session has expired. Sign in again.')
+
+      const { AccessToken, IdToken } = requireAuthResult(response.AuthenticationResult)
+      return json(200, { accessToken: AccessToken, idToken: IdToken })
+    },
+  },
+
+  'POST /auth/change-password': {
+    auth: true,
+    run: async ({ event, body }) => {
+      const token = event.headers.authorization?.replace(/^bearer\s+/i, '') ?? ''
+      if (!token) return error(401, 'unauthenticated', 'Sign in to make this request.')
+
+      const missing = missingFields(body, ['previousPassword', 'proposedPassword'])
+      if (missing) return missing
+
+      const response = await unlessNotAuthorized(
+        cognito.send(
+          new ChangePasswordCommand({
+            PreviousPassword: String(body.previousPassword),
+            ProposedPassword: String(body.proposedPassword),
+            AccessToken: token,
+          }),
+        ),
+      )
+      if (!response) return invalidCredentials('The current password is incorrect.')
+
+      return json(200, { message: 'Password changed successfully' })
+    },
+  },
 }
 
-async function handleChangePassword(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const token = event.headers.authorization?.replace(/^bearer\s+/i, '') ?? ''
-  if (!token) return json(401, { error: 'Authorization header is required' })
-
-  const { previousPassword, proposedPassword } = JSON.parse(event.body ?? '{}')
-  if (!previousPassword || !proposedPassword) return json(400, { error: 'previousPassword and proposedPassword are required' })
-
-  await cognito.send(
-    new ChangePasswordCommand({
-      PreviousPassword: previousPassword,
-      ProposedPassword: proposedPassword,
-      AccessToken: token,
-    }),
-  )
-
-  return json(200, { message: 'Password changed successfully' })
-}
+export const handler = createHttpHandler(routes)
