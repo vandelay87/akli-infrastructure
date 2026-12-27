@@ -14,6 +14,10 @@ export function createRecipeImageRoutes(store: RecipeStore): Routes {
       run: async ({ body }) => {
         const missing = missingFields(body, ['recipeId', 'imageType'])
         if (missing) return missing
+        if (typeof body.recipeId !== 'string') return error(400, 'invalid-field', 'The recipeId must be a string.', { field: 'recipeId' })
+        if (body.imageType !== 'cover' && body.imageType !== 'step') {
+          return error(400, 'invalid-field', 'The imageType must be cover or step.', { field: 'imageType' })
+        }
 
         let slot: Slot
         if (body.imageType === 'cover') {
@@ -25,7 +29,7 @@ export function createRecipeImageRoutes(store: RecipeStore): Routes {
           slot = { kind: 'step', stepId: body.stepId }
         }
 
-        const result = await store.startImageUpload(String(body.recipeId), slot)
+        const result = await store.startImageUpload(body.recipeId, slot)
         switch (result.outcome) {
           case 'ok':
             return json(200, { uploadUrl: result.uploadUrl })

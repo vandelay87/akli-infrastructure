@@ -141,6 +141,24 @@ describe('POST /recipes/images/upload-url', () => {
     expect(await requestUpload(handler, body)).toEqual({ statusCode: 400, body: { error: 'missing-fields', message: expect.any(String), fields } })
   })
 
+  it.each([['banana'], ['Cover'], [7]])('returns 400 invalid-field for imageType %j', async (imageType) => {
+    const { handler } = setup(recipeRow())
+
+    expect(await requestUpload(handler, { recipeId: RECIPE_ID, imageType, stepId: STEP_ID_A })).toEqual({
+      statusCode: 400,
+      body: { error: 'invalid-field', message: expect.any(String), field: 'imageType' },
+    })
+  })
+
+  it.each([[5], [true], [{ id: RECIPE_ID }], [[RECIPE_ID]]])('returns 400 invalid-field for recipeId %j', async (recipeId) => {
+    const { handler } = setup(recipeRow())
+
+    expect(await requestUpload(handler, { recipeId, imageType: 'cover' })).toEqual({
+      statusCode: 400,
+      body: { error: 'invalid-field', message: expect.any(String), field: 'recipeId' },
+    })
+  })
+
   it('returns 400 invalid-request for a malformed body', async () => {
     const { handler } = setup(recipeRow())
 
