@@ -67,7 +67,7 @@ Every error body is `{ error, message }`, plus the extra fields listed. The tabl
 | 401 | `invalid-credentials` | auth | | `Invalid credentials` |
 | 403 | `forbidden` | auth-admin, recipes | | `Forbidden` |
 | 409 | `user-exists` | auth-admin | | Cognito's `UsernameExistsException` falling through to 500 |
-| 400 | `invalid-slug` | recipes | | `invalid_slug` |
+| 400 | `invalid-slug` | recipes | `field` | `invalid_slug` |
 | 400 | `invalid-field` | recipes | `field` | `invalid_field` |
 | 400 | `invalid-step-id` | recipes, recipe images | `field` on PATCH | `invalid_stepId` |
 | 400 | `duplicate-step-id` | recipes | `field` | `duplicate_stepId` |

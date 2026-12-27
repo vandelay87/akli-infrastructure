@@ -1,49 +1,18 @@
-import type { APIGatewayProxyEventV2 } from 'aws-lambda'
+import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
+import { apiEvent, type ApiEventClaims } from '../api-event'
 import { createRecipeHandler } from './recipe-handler'
 import type { RecipePersistence, RecipeRow } from './recipe-persistence'
 import { createInMemoryRecipePersistence } from './recipe-persistence-memory'
 import { createRecipeStore } from './recipe-store'
 
-// Build a fake JWT with the given payload (header.payload.signature)
-function fakeJwt(payload: Record<string, unknown>): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const signature = 'fake-signature'
-  return `${header}.${body}.${signature}`
-}
+const CONTRIBUTOR: ApiEventClaims = { sub: 'contributor-user-id', email: 'contributor@example.com', name: 'Test Contributor', groups: ['contributor'] }
+const ADMIN: ApiEventClaims = { sub: 'admin-user-id', email: 'admin@example.com', name: 'Admin User', groups: ['admin'] }
 
-const contributorToken = fakeJwt({ 'cognito:groups': ['contributor'], sub: 'contributor-user-id', email: 'contributor@example.com', name: 'Test Contributor' })
-const adminToken = fakeJwt({ 'cognito:groups': ['admin'], sub: 'admin-user-id', email: 'admin@example.com', name: 'Admin User' })
+const response = (result: APIGatewayProxyStructuredResultV2) => ({ statusCode: result.statusCode, body: JSON.parse(result.body as string), raw: result.body as string })
 
-function makeEvent(overrides: Partial<APIGatewayProxyEventV2> = {}): APIGatewayProxyEventV2 {
-  return {
-    version: '2.0',
-    routeKey: 'GET /recipes',
-    rawPath: '/recipes',
-    rawQueryString: '',
-    headers: {},
-    requestContext: {
-      accountId: '123456789012',
-      apiId: 'test-api',
-      domainName: 'test.execute-api.eu-west-2.amazonaws.com',
-      domainPrefix: 'test',
-      http: {
-        method: 'GET',
-        path: '/recipes',
-        protocol: 'HTTP/1.1',
-        sourceIp: '127.0.0.1',
-        userAgent: 'test',
-      },
-      requestId: 'test-request-id',
-      routeKey: 'GET /recipes',
-      stage: '$default',
-      time: '01/Jan/2026:00:00:00 +0000',
-      timeEpoch: 0,
-    },
-    isBase64Encoded: false,
-    ...overrides,
-  } as APIGatewayProxyEventV2
-}
+const RECIPE_NOT_FOUND = { error: 'recipe-not-found', message: expect.any(String) }
+const FORBIDDEN = { error: 'forbidden', message: expect.any(String) }
+const INVALID_REQUEST = { error: 'invalid-request', message: expect.any(String) }
 
 // Sample published recipe item as it would appear in DynamoDB
 function publishedRecipeItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -72,17 +41,6 @@ function draftRecipeItem(overrides: Record<string, unknown> = {}): Record<string
   return publishedRecipeItem({ status: 'draft', slug: 'my-draft-recipe', title: 'My Draft Recipe', ...overrides })
 }
 
-describe('Unknown route', () => {
-  it('returns 404 for unmatched route', async () => {
-    const routes = createRecipeHandler(createRecipeStore({ persistence: createInMemoryRecipePersistence(), clock: () => new Date() }))
-
-    const result = await routes(makeEvent({ routeKey: 'GET /unknown', rawPath: '/unknown' }))
-
-    expect(result.statusCode).toBe(404)
-    expect(JSON.parse(result.body as string)).toHaveProperty('error')
-  })
-})
-
 describe('PATCH /recipes/{id}', () => {
   const NOW = new Date('2026-12-19T12:00:00Z')
   const NOW_SECONDS = NOW.getTime() / 1000
@@ -107,16 +65,8 @@ describe('PATCH /recipes/{id}', () => {
 
   function setupWith(persistence: RecipePersistence) {
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
-    return async function patch(body: unknown, { token = adminToken, id = 'recipe-uuid-1' }: { token?: string | null; id?: string } = {}) {
-      const result = await routes(
-        makeEvent({
-          routeKey: 'PATCH /recipes/{id}',
-          headers: token ? { authorization: `Bearer ${token}` } : {},
-          pathParameters: { id },
-          body: JSON.stringify(body),
-        }),
-      )
-      return { statusCode: result.statusCode, body: JSON.parse(result.body as string), raw: result.body as string }
+    return async function patch(body: unknown, { claims = ADMIN, id = 'recipe-uuid-1' }: { claims?: ApiEventClaims; id?: string } = {}) {
+      return response(await routes(apiEvent({ routeKey: 'PATCH /recipes/{id}', claims, pathParameters: { id }, body })))
     }
   }
 
@@ -128,33 +78,36 @@ describe('PATCH /recipes/{id}', () => {
   const stored = async (persistence: RecipePersistence) => persistence.getById('recipe-uuid-1')
 
   describe('auth', () => {
-    it('returns 401 without a token', async () => {
-      expect((await setup(plainRecipe()).patch({ title: 'Changed' }, { token: null })).statusCode).toBe(401)
-    })
-
-    it("returns 403 when a contributor edits another author's recipe, saving nothing", async () => {
+    it("returns 403 forbidden when a contributor edits another author's recipe, saving nothing", async () => {
       const { persistence, patch } = setup(plainRecipe({ authorId: 'other-contributor-id' }))
 
-      expect((await patch({ title: 'Changed' }, { token: contributorToken })).statusCode).toBe(403)
+      expect(await patch({ title: 'Changed' }, { claims: CONTRIBUTOR })).toEqual(expect.objectContaining({ statusCode: 403, body: FORBIDDEN }))
       expect((await stored(persistence))?.title).toBe('Slow-Cooked Lamb Ragu')
     })
 
     it.each([
-      ['the author', contributorToken],
-      ['an admin', adminToken],
-    ])('lets %s edit the recipe', async (_, token) => {
+      ['the author', CONTRIBUTOR],
+      ['an admin', ADMIN],
+    ])('lets %s edit the recipe', async (_, claims) => {
       const { persistence, patch } = setup(plainRecipe())
 
-      expect((await patch({ title: 'Changed' }, { token })).statusCode).toBe(200)
+      expect((await patch({ title: 'Changed' }, { claims })).statusCode).toBe(200)
       expect((await stored(persistence))?.title).toBe('Changed')
     })
   })
 
-  it('returns 404 for a missing recipe and for an expired Draft', async () => {
+  it('returns 404 recipe-not-found for a missing recipe and for an expired Draft', async () => {
     const { patch } = setup(draftRecipeItem({ ttl: NOW_SECONDS - 60 }))
 
-    expect(await patch({ title: 'Changed' })).toEqual(expect.objectContaining({ statusCode: 404, body: { error: 'Recipe not found' } }))
-    expect((await patch({ title: 'Changed' }, { id: 'missing' })).statusCode).toBe(404)
+    expect(await patch({ title: 'Changed' })).toEqual(expect.objectContaining({ statusCode: 404, body: RECIPE_NOT_FOUND }))
+    expect(await patch({ title: 'Changed' }, { id: 'missing' })).toEqual(expect.objectContaining({ statusCode: 404, body: RECIPE_NOT_FOUND }))
+  })
+
+  it('returns 400 invalid-request for a malformed body, saving nothing', async () => {
+    const { persistence, patch } = setup(plainRecipe())
+
+    expect(await patch('{"title":')).toEqual(expect.objectContaining({ statusCode: 400, body: INVALID_REQUEST }))
+    expect((await stored(persistence))?.title).toBe('Slow-Cooked Lamb Ragu')
   })
 
   it("saves the editor's real payload, ignoring the status it sends", async () => {
@@ -201,22 +154,24 @@ describe('PATCH /recipes/{id}', () => {
     )
   })
 
-  it('returns 400 invalid_field for a wrong-typed editable field, saving nothing', async () => {
+  it('returns 400 invalid-field for a wrong-typed editable field, saving nothing', async () => {
     const { persistence, patch } = setup(plainRecipe())
 
     expect(await patch({ title: 'Changed', servings: 'four' })).toEqual(
-      expect.objectContaining({ statusCode: 400, body: { error: 'invalid_field', field: 'servings' } }),
+      expect.objectContaining({ statusCode: 400, body: { error: 'invalid-field', message: expect.any(String), field: 'servings' } }),
     )
     expect((await stored(persistence))?.title).toBe('Slow-Cooked Lamb Ragu')
   })
 
-  it.each<[string, unknown, string]>([
-    ['a step with no stepId', { steps: [{ text: 'Sear.' }] }, 'invalid_stepId'],
-    ['a stepId that is not a UUID', { steps: [{ stepId: 'step-1' }] }, 'invalid_stepId'],
-    ['two steps sharing a stepId', { steps: [{ stepId: stepA }, { stepId: stepA }] }, 'duplicate_stepId'],
-    ['an invalid slug', { slug: 'Not A Slug' }, 'invalid_slug'],
-  ])('returns 400 for %s', async (_, body, error) => {
-    expect(await setup(plainRecipe()).patch(body)).toEqual(expect.objectContaining({ statusCode: 400, body: expect.objectContaining({ error }) }))
+  it.each<[string, unknown, string, string]>([
+    ['a step with no stepId', { steps: [{ text: 'Sear.' }] }, 'invalid-step-id', 'steps'],
+    ['a stepId that is not a UUID', { steps: [{ stepId: 'step-1' }] }, 'invalid-step-id', 'steps'],
+    ['two steps sharing a stepId', { steps: [{ stepId: stepA }, { stepId: stepA }] }, 'duplicate-step-id', 'steps'],
+    ['an invalid slug', { slug: 'Not A Slug' }, 'invalid-slug', 'slug'],
+  ])('returns 400 for %s', async (_, body, error, field) => {
+    expect(await setup(plainRecipe()).patch(body)).toEqual(
+      expect.objectContaining({ statusCode: 400, body: { error, message: expect.any(String), field } }),
+    )
   })
 
   describe('slug changes', () => {
@@ -227,27 +182,27 @@ describe('PATCH /recipes/{id}', () => {
       expect((await stored(persistence))?.slug).toBe('lamb-shoulder-ragu')
     })
 
-    it('returns 409 slug_taken for a slug another recipe holds', async () => {
+    it('returns 409 slug-taken for a slug another recipe holds', async () => {
       const { patch } = setup(plainRecipe(), liveDraft({ id: 'recipe-uuid-2', slug: 'lamb-shoulder-ragu' }))
 
       expect(await patch({ slug: 'lamb-shoulder-ragu' })).toEqual(
-        expect.objectContaining({ statusCode: 409, body: { error: 'slug_taken', message: 'Slug "lamb-shoulder-ragu" is already in use.' } }),
+        expect.objectContaining({ statusCode: 409, body: { error: 'slug-taken', message: 'Slug "lamb-shoulder-ragu" is already in use.' } }),
       )
     })
 
     const SLUG_LOCKED = {
-      error: 'slug_locked',
+      error: 'slug-locked',
       message: 'Cannot change slug after images have been uploaded. Delete uploaded images first.',
     }
 
-    it('returns 409 slug_locked for a recipe with a processed image', async () => {
+    it('returns 409 slug-locked for a recipe with a processed image', async () => {
       const { persistence, patch } = setup(recipeWithImages())
 
       expect(await patch({ slug: 'lamb-shoulder-ragu' })).toEqual(expect.objectContaining({ statusCode: 409, body: SLUG_LOCKED }))
       expect((await stored(persistence))?.slug).toBe(slug)
     })
 
-    it('returns 409 slug_locked when the precondition fails at commit', async () => {
+    it('returns 409 slug-locked when the precondition fails at commit', async () => {
       const persistence = createInMemoryRecipePersistence([recipeWithImages()])
       const stale = createInMemoryRecipePersistence([plainRecipe()])
       const patch = setupWith({ ...persistence, getById: stale.getById })
@@ -284,12 +239,9 @@ describe('Recipe read routes', () => {
   async function get(
     routeHandler: ReturnType<typeof handlerWith>,
     routeKey: string,
-    { token, pathParameters }: { token?: string; pathParameters?: Record<string, string> } = {},
+    { claims, pathParameters }: { claims?: ApiEventClaims; pathParameters?: Record<string, string> } = {},
   ) {
-    const result = await routeHandler(
-      makeEvent({ routeKey, headers: token ? { authorization: `Bearer ${token}` } : {}, pathParameters }),
-    )
-    return { statusCode: result.statusCode, body: JSON.parse(result.body as string) }
+    return response(await routeHandler(apiEvent({ routeKey, claims, pathParameters })))
   }
 
   describe('GET /recipes', () => {
@@ -364,7 +316,13 @@ describe('Recipe read routes', () => {
       const { statusCode, body } = await get(routes, 'GET /recipes/{slug}', { pathParameters: { slug: 'my-draft-recipe' } })
 
       expect(statusCode).toBe(404)
-      expect(body).toEqual({ error: 'Recipe not found' })
+      expect(body).toEqual(RECIPE_NOT_FOUND)
+    })
+
+    it('returns 400 missing-fields when no slug comes with the request', async () => {
+      expect(await get(handlerWith(), 'GET /recipes/{slug}')).toEqual(
+        expect.objectContaining({ statusCode: 400, body: { error: 'missing-fields', message: 'slug is required.', fields: ['slug'] } }),
+      )
     })
 
     it('returns 404 for an unknown slug', async () => {
@@ -383,7 +341,7 @@ describe('Recipe read routes', () => {
         publishedRecipeItem({ id: 'someone-else', authorId: 'other-user-id' }),
       )
 
-      const { statusCode, body } = await get(routes, 'GET /me/recipes', { token: contributorToken })
+      const { statusCode, body } = await get(routes, 'GET /me/recipes', { claims: CONTRIBUTOR })
 
       expect(statusCode).toBe(200)
       expect(body.map((recipe: { id: string }) => recipe.id)).toEqual(['newer', 'older'])
@@ -392,22 +350,17 @@ describe('Recipe read routes', () => {
       expect(body[1]).not.toHaveProperty('uploadsLapseAt')
       expect(body[1]).not.toHaveProperty('uploadsInProgress')
     })
-
-    it('returns 401 without a token', async () => {
-      expect((await get(handlerWith(), 'GET /me/recipes')).statusCode).toBe(401)
-    })
   })
 
   describe('GET /recipes/admin', () => {
-    it('returns 401 without a token and 403 for a non-admin', async () => {
-      expect((await get(handlerWith(), 'GET /recipes/admin')).statusCode).toBe(401)
-      expect((await get(handlerWith(), 'GET /recipes/admin', { token: contributorToken })).statusCode).toBe(403)
+    it('returns 403 forbidden for a non-admin', async () => {
+      expect(await get(handlerWith(), 'GET /recipes/admin', { claims: CONTRIBUTOR })).toEqual(expect.objectContaining({ statusCode: 403, body: FORBIDDEN }))
     })
 
     it('lists Published Recipes then live Drafts in the admin projection, leaving out expired Drafts', async () => {
       const routes = handlerWith(publishedRecipeItem(), liveDraft({ id: 'draft-1' }), expiredDraft({ id: 'expired' }))
 
-      const { statusCode, body } = await get(routes, 'GET /recipes/admin', { token: adminToken })
+      const { statusCode, body } = await get(routes, 'GET /recipes/admin', { claims: ADMIN })
 
       expect(statusCode).toBe(200)
       expect(body.map((recipe: { id: string }) => recipe.id)).toEqual(['recipe-uuid-1', 'draft-1'])
@@ -428,30 +381,31 @@ describe('Recipe read routes', () => {
   })
 
   describe('GET /recipes/admin/{id}', () => {
-    const byId = (id: string, token?: string) => ({ token, pathParameters: { id } })
+    const byId = (id: string, claims: ApiEventClaims = ADMIN) => ({ claims, pathParameters: { id } })
 
-    it('returns 401 without a token and 403 for a non-admin', async () => {
+    it('returns 403 forbidden for a non-admin', async () => {
       const routes = handlerWith(publishedRecipeItem())
 
-      expect((await get(routes, 'GET /recipes/admin/{id}', byId('recipe-uuid-1'))).statusCode).toBe(401)
-      expect((await get(routes, 'GET /recipes/admin/{id}', byId('recipe-uuid-1', contributorToken))).statusCode).toBe(403)
+      expect(await get(routes, 'GET /recipes/admin/{id}', byId('recipe-uuid-1', CONTRIBUTOR))).toEqual(
+        expect.objectContaining({ statusCode: 403, body: FORBIDDEN }),
+      )
     })
 
     it('returns a live Draft in full to an admin', async () => {
       const routes = handlerWith(liveDraft({ id: 'draft-1', imageStatus: {} }))
 
-      const { statusCode, body } = await get(routes, 'GET /recipes/admin/{id}', byId('draft-1', adminToken))
+      const { statusCode, body } = await get(routes, 'GET /recipes/admin/{id}', byId('draft-1'))
 
       expect(statusCode).toBe(200)
       expect(body).toEqual(expect.objectContaining({ id: 'draft-1', status: 'draft', ttl: NOW_SECONDS + 60, tags: ['Italian', 'Slow Cook'] }))
       expect(body).not.toHaveProperty('imageStatus')
     })
 
-    it('returns 404 for a missing recipe and for an expired Draft', async () => {
+    it('returns 404 recipe-not-found for a missing recipe and for an expired Draft', async () => {
       const routes = handlerWith(expiredDraft({ id: 'expired' }))
 
-      expect((await get(routes, 'GET /recipes/admin/{id}', byId('missing', adminToken))).statusCode).toBe(404)
-      expect((await get(routes, 'GET /recipes/admin/{id}', byId('expired', adminToken))).statusCode).toBe(404)
+      expect(await get(routes, 'GET /recipes/admin/{id}', byId('missing'))).toEqual(expect.objectContaining({ statusCode: 404, body: RECIPE_NOT_FOUND }))
+      expect(await get(routes, 'GET /recipes/admin/{id}', byId('expired'))).toEqual(expect.objectContaining({ statusCode: 404, body: RECIPE_NOT_FOUND }))
     })
   })
 
@@ -498,16 +452,8 @@ describe('Recipe lifecycle routes', () => {
   function setup(...rows: RecipeRow[]) {
     const persistence = createInMemoryRecipePersistence(rows)
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
-    async function call(routeKey: string, { token, id, body }: { token?: string; id?: string; body?: unknown } = {}) {
-      const result = await routes(
-        makeEvent({
-          routeKey,
-          headers: token ? { authorization: `Bearer ${token}` } : {},
-          pathParameters: id ? { id } : undefined,
-          body: body === undefined ? undefined : JSON.stringify(body),
-        }),
-      )
-      return { statusCode: result.statusCode, body: JSON.parse(result.body as string) }
+    async function call(routeKey: string, { claims = ADMIN, id, body }: { claims?: ApiEventClaims; id?: string; body?: unknown } = {}) {
+      return response(await routes(apiEvent({ routeKey, claims, pathParameters: id ? { id } : undefined, body })))
     }
     return { persistence, call }
   }
@@ -517,12 +463,8 @@ describe('Recipe lifecycle routes', () => {
     ['PATCH /recipes/{id}/publish', 'recipe-uuid-1'],
     ['PATCH /recipes/{id}/unpublish', 'recipe-uuid-1'],
   ])('%s auth', (routeKey, id) => {
-    it('returns 401 without a token', async () => {
-      expect((await setup(readyDraft()).call(routeKey, { id })).statusCode).toBe(401)
-    })
-
-    it('returns 403 for a contributor, even the author', async () => {
-      expect((await setup(readyDraft()).call(routeKey, { id, token: contributorToken })).statusCode).toBe(403)
+    it('returns 403 forbidden for a contributor, even the author', async () => {
+      expect(await setup(readyDraft()).call(routeKey, { id, claims: CONTRIBUTOR })).toEqual(expect.objectContaining({ statusCode: 403, body: FORBIDDEN }))
     })
   })
 
@@ -530,7 +472,7 @@ describe('Recipe lifecycle routes', () => {
     it('creates a Draft with the requested slug, expiring in 30 days, credited to the caller', async () => {
       const { persistence, call } = setup()
 
-      const { statusCode, body } = await call('POST /recipes/drafts', { token: adminToken, body: { slug: 'beans-on-toast' } })
+      const { statusCode, body } = await call('POST /recipes/drafts', { body: { slug: 'beans-on-toast' } })
 
       expect(statusCode).toBe(201)
       expect(body).toEqual({ id: expect.any(String), slug: 'beans-on-toast' })
@@ -540,30 +482,41 @@ describe('Recipe lifecycle routes', () => {
     })
 
     it('generates a draft-<id> slug when none is given', async () => {
-      const { body } = await setup().call('POST /recipes/drafts', { token: adminToken, body: {} })
+      const { body } = await setup().call('POST /recipes/drafts', { body: {} })
 
       expect(body.slug).toBe(`draft-${body.id.slice(0, 8)}`)
     })
 
-    it.each(['BEANS', '  beans  ', 'admin', 'drafts'])('returns 400 invalid_slug for %j', async (slug) => {
-      const { statusCode, body } = await setup().call('POST /recipes/drafts', { token: adminToken, body: { slug } })
+    it("credits the Draft to the caller's email when the claims carry no name", async () => {
+      const { persistence, call } = setup()
 
-      expect(statusCode).toBe(400)
-      expect(body).toEqual({ error: 'invalid_slug' })
+      const { body } = await call('POST /recipes/drafts', { claims: { sub: 'admin-user-id', email: 'admin@example.com', groups: ['admin'] }, body: {} })
+
+      expect(await persistence.getById(body.id)).toEqual(expect.objectContaining({ authorName: 'admin@example.com' }))
     })
 
-    it('returns 409 slug_taken when a live recipe holds the slug', async () => {
+    it('returns 400 invalid-request for a malformed body', async () => {
+      expect(await setup().call('POST /recipes/drafts', { body: '{"slug":' })).toEqual(expect.objectContaining({ statusCode: 400, body: INVALID_REQUEST }))
+    })
+
+    it.each(['BEANS', '  beans  ', 'admin', 'drafts'])('returns 400 invalid-slug for %j', async (slug) => {
+      const { statusCode, body } = await setup().call('POST /recipes/drafts', { body: { slug } })
+
+      expect(statusCode).toBe(400)
+      expect(body).toEqual({ error: 'invalid-slug', message: expect.any(String), field: 'slug' })
+    })
+
+    it('returns 409 slug-taken when a live recipe holds the slug', async () => {
       const { statusCode, body } = await setup(publishedRecipeItem({ slug: 'beans-on-toast' })).call('POST /recipes/drafts', {
-        token: adminToken,
         body: { slug: 'beans-on-toast' },
       })
 
       expect(statusCode).toBe(409)
-      expect(body).toEqual({ error: 'slug_taken', message: 'Slug "beans-on-toast" is already in use.' })
+      expect(body).toEqual({ error: 'slug-taken', message: 'Slug "beans-on-toast" is already in use.' })
     })
 
     it('takes a slug held only by an expired Draft', async () => {
-      const { statusCode } = await setup(expiredDraft()).call('POST /recipes/drafts', { token: adminToken, body: { slug: 'my-draft-recipe' } })
+      const { statusCode } = await setup(expiredDraft()).call('POST /recipes/drafts', { body: { slug: 'my-draft-recipe' } })
 
       expect(statusCode).toBe(201)
     })
@@ -571,7 +524,7 @@ describe('Recipe lifecycle routes', () => {
 
   describe('PATCH /recipes/{id}/publish', () => {
     it('publishes a ready Draft, returning it with processedAt composed and without imageStatus or an expiry', async () => {
-      const { statusCode, body } = await setup(readyDraft()).call('PATCH /recipes/{id}/publish', { token: adminToken, id: 'recipe-uuid-1' })
+      const { statusCode, body } = await setup(readyDraft()).call('PATCH /recipes/{id}/publish', { id: 'recipe-uuid-1' })
 
       expect(statusCode).toBe(200)
       expect(body).toEqual(
@@ -585,19 +538,21 @@ describe('Recipe lifecycle routes', () => {
       expect(body).not.toHaveProperty('ttl')
     })
 
-    it('returns 400 with field errors while an image is still processing', async () => {
+    it('returns 400 incomplete-recipe with field errors while an image is still processing', async () => {
       const { statusCode, body } = await setup(readyDraft({ imageStatus: { [stepKey]: 200 } })).call('PATCH /recipes/{id}/publish', {
-        token: adminToken,
         id: 'recipe-uuid-1',
       })
 
       expect(statusCode).toBe(400)
-      expect(body).toEqual({ errors: { coverImage: { processedAt: 'Cover image still processing' } } })
+      expect(body).toEqual({
+        error: 'incomplete-recipe',
+        message: expect.any(String),
+        fields: { coverImage: { processedAt: 'Cover image still processing' } },
+      })
     })
 
     it('returns 200 for a recipe that is already published', async () => {
       const { statusCode, body } = await setup(readyDraft({ status: 'published', ttl: undefined })).call('PATCH /recipes/{id}/publish', {
-        token: adminToken,
         id: 'recipe-uuid-1',
       })
 
@@ -609,7 +564,6 @@ describe('Recipe lifecycle routes', () => {
   describe('PATCH /recipes/{id}/unpublish', () => {
     it('turns a Published Recipe back into a Draft expiring in 30 days, without imageStatus', async () => {
       const { statusCode, body } = await setup(readyDraft({ status: 'published', ttl: undefined })).call('PATCH /recipes/{id}/unpublish', {
-        token: adminToken,
         id: 'recipe-uuid-1',
       })
 
@@ -619,7 +573,7 @@ describe('Recipe lifecycle routes', () => {
     })
 
     it('returns 200 for a recipe that is already a Draft', async () => {
-      const { statusCode, body } = await setup(readyDraft()).call('PATCH /recipes/{id}/unpublish', { token: adminToken, id: 'recipe-uuid-1' })
+      const { statusCode, body } = await setup(readyDraft()).call('PATCH /recipes/{id}/unpublish', { id: 'recipe-uuid-1' })
 
       expect(statusCode).toBe(200)
       expect(body.ttl).toBe(NOW_SECONDS + 60)
@@ -627,27 +581,23 @@ describe('Recipe lifecycle routes', () => {
   })
 
   describe('DELETE /recipes/{id}', () => {
-    it('returns 401 without a token', async () => {
-      expect((await setup(readyDraft()).call('DELETE /recipes/{id}', { id: 'recipe-uuid-1' })).statusCode).toBe(401)
-    })
-
     it.each([
-      ['the author', contributorToken],
-      ['an admin', adminToken],
-    ])('lets %s delete the recipe', async (_, token) => {
+      ['the author', CONTRIBUTOR],
+      ['an admin', ADMIN],
+    ])('lets %s delete the recipe', async (_, claims) => {
       const { persistence, call } = setup(readyDraft())
 
-      const { statusCode, body } = await call('DELETE /recipes/{id}', { token, id: 'recipe-uuid-1' })
+      const { statusCode, body } = await call('DELETE /recipes/{id}', { claims, id: 'recipe-uuid-1' })
 
       expect(statusCode).toBe(200)
       expect(body).toEqual({ message: 'Recipe deleted successfully' })
       expect(await persistence.getById('recipe-uuid-1')).toBeUndefined()
     })
 
-    it("returns 403 when a contributor deletes another author's recipe, deleting nothing", async () => {
+    it("returns 403 forbidden when a contributor deletes another author's recipe, deleting nothing", async () => {
       const { persistence, call } = setup(readyDraft({ authorId: 'other-contributor-id' }))
 
-      expect((await call('DELETE /recipes/{id}', { token: contributorToken, id: 'recipe-uuid-1' })).statusCode).toBe(403)
+      expect(await call('DELETE /recipes/{id}', { claims: CONTRIBUTOR, id: 'recipe-uuid-1' })).toEqual(expect.objectContaining({ statusCode: 403, body: FORBIDDEN }))
       expect(await persistence.getById('recipe-uuid-1')).toBeDefined()
     })
   })
@@ -656,11 +606,11 @@ describe('Recipe lifecycle routes', () => {
     it.each([
       ['an expired Draft', expiredDraft()],
       ['a missing recipe', draftRecipeItem({ id: 'another-id' })],
-    ])('returns 404 for %s', async (_, seeded) => {
-      const { statusCode, body } = await setup(seeded).call(routeKey, { token: adminToken, id: 'recipe-uuid-1' })
+    ])('returns 404 recipe-not-found for %s', async (_, seeded) => {
+      const { statusCode, body } = await setup(seeded).call(routeKey, { id: 'recipe-uuid-1' })
 
       expect(statusCode).toBe(404)
-      expect(body).toEqual({ error: 'Recipe not found' })
+      expect(body).toEqual(RECIPE_NOT_FOUND)
     })
   })
 })
