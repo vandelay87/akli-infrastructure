@@ -1,56 +1,40 @@
 import { DynamoDBClient, ScanCommand, GetItemCommand } from '@aws-sdk/client-dynamodb'
 import { unmarshall } from '@aws-sdk/util-dynamodb'
-import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
+import type { Routes } from '../http-handler'
+import { createHttpHandler, error, json } from '../http-handler'
 
 const client = new DynamoDBClient({})
 const TABLE_NAME = process.env.TABLE_NAME!
 
-const ROUTE_LIST = 'GET /pokedex/pokemon'
-const ROUTE_DETAIL = 'GET /pokedex/pokemon/{id}'
+const pokemonNotFound = () => error(404, 'pokemon-not-found', 'There is no Pokémon with this ID.')
 
-function jsonResponse(statusCode: number, body: unknown): APIGatewayProxyStructuredResultV2 {
-  return {
-    statusCode,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }
-}
-
-export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> => {
-  try {
-    const routeKey = event.routeKey
-
-    if (routeKey === ROUTE_LIST) {
+export const routes: Routes = {
+  'GET /pokedex/pokemon': {
+    run: async () => {
       const result = await client.send(new ScanCommand({
         TableName: TABLE_NAME,
         ProjectionExpression: 'id, #n, types, sprite',
         ExpressionAttributeNames: { '#n': 'name' },
       }))
       const items = (result.Items || []).map(item => unmarshall(item))
-      return jsonResponse(200, { pokemon: items, count: items.length, nextToken: null })
-    }
-
-    if (routeKey === ROUTE_DETAIL) {
+      return json(200, { pokemon: items, count: items.length, nextToken: null })
+    },
+  },
+  'GET /pokedex/pokemon/{id}': {
+    run: async ({ event }) => {
       const idParam = event.pathParameters?.id
       const id = Number(idParam)
-      if (!idParam || isNaN(id)) {
-        return jsonResponse(404, { error: 'Pokemon not found' })
-      }
+      if (!idParam || isNaN(id)) return pokemonNotFound()
 
       const result = await client.send(new GetItemCommand({
         TableName: TABLE_NAME,
         Key: { id: { N: String(id) } },
       }))
+      if (!result.Item) return pokemonNotFound()
 
-      if (!result.Item) {
-        return jsonResponse(404, { error: 'Pokemon not found' })
-      }
-
-      return jsonResponse(200, unmarshall(result.Item))
-    }
-
-    return jsonResponse(404, { error: 'Pokemon not found' })
-  } catch {
-    return jsonResponse(500, { error: 'Internal server error' })
-  }
+      return json(200, unmarshall(result.Item))
+    },
+  },
 }
+
+export const handler = createHttpHandler(routes)

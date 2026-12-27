@@ -3,6 +3,7 @@ import { routes as authAdminRoutes } from './auth/auth-admin-handler'
 import { routes as authRoutes } from './auth/auth-handler'
 import type { Routes } from './http-handler'
 import { routes as paperPlaneRoutes } from './paper-plane/paper-plane-handler'
+import { routes as pokedexRoutes } from './pokedex/pokedex-handler'
 import { routes as recipeRoutes } from './recipes/recipe-handler'
 import { routes as recipeImageRoutes } from './recipes/recipe-image-handler'
 import { terraformRoutes } from './terraform-routes'
@@ -14,6 +15,7 @@ const HANDLERS: Record<string, Routes> = {
   'auth-admin-handler': authAdminRoutes,
   'auth-handler': authRoutes,
   'paper-plane-handler': paperPlaneRoutes,
+  'pokedex-handler': pokedexRoutes,
   'recipes-handler': recipeRoutes,
   'recipes-image-handler': recipeImageRoutes,
 }
