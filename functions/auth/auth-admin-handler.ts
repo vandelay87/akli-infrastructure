@@ -7,7 +7,7 @@ import {
   ListUsersInGroupCommand,
   type UserType,
 } from '@aws-sdk/client-cognito-identity-provider'
-import type { AuthRouteRequest, HttpResult, Routes } from '../http-handler'
+import type { AuthRoute, AuthRouteRequest, HttpResult, Routes } from '../http-handler'
 import { createHttpHandler, error, hasGroup, json, missingFields } from '../http-handler'
 
 const cognito = new CognitoIdentityProviderClient({})
@@ -28,11 +28,21 @@ function normaliseStatus(cognitoStatus: string | undefined): AdminUserStatus {
 }
 
 /** A route only an admin may call. */
-function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>) {
+function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>): AuthRoute {
   return {
-    auth: true as const,
+    auth: true,
     run: async (request: AuthRouteRequest) =>
       hasGroup(request.claims, ADMIN_GROUP) ? run(request) : error(403, 'forbidden', 'Only an admin can manage users.'),
+  }
+}
+
+/** Cognito's response, or undefined when the user already exists. */
+async function unlessUserExists<T>(request: Promise<T>): Promise<T | undefined> {
+  try {
+    return await request
+  } catch (failure) {
+    if (failure instanceof Error && failure.name === 'UsernameExistsException') return undefined
+    throw failure
   }
 }
 
@@ -90,21 +100,16 @@ export const routes: Routes = {
     if (missing) return missing
     const email = String(body.email)
 
-    let response
-    try {
-      response = await cognito.send(
+    const response = await unlessUserExists(
+      cognito.send(
         new AdminCreateUserCommand({
           UserPoolId: USER_POOL_ID,
           Username: email,
           UserAttributes: [{ Name: 'email', Value: email }],
         }),
-      )
-    } catch (failure) {
-      if (failure instanceof Error && failure.name === 'UsernameExistsException') {
-        return error(409, 'user-exists', 'A user with this email already exists.')
-      }
-      throw failure
-    }
+      ),
+    )
+    if (!response) return error(409, 'user-exists', 'A user with this email already exists.')
 
     await cognito.send(
       new AdminAddUserToGroupCommand({

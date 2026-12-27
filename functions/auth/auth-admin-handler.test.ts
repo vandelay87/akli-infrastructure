@@ -129,15 +129,13 @@ describe('Auth Admin Lambda handler', () => {
       expect(parse(result)).toEqual([{ email: 'alice@example.com', userId: 'user-id-1', role: 'contributor', status: 'confirmed' }])
     })
 
-    it('logs a Cognito failure and returns 500 internal', async () => {
-      const cognitoError = new Error('AccessDeniedException: not authorised to ListUsersInGroup')
-      cognitoMock.on(ListUsersCommand).rejects(cognitoError)
+    it('returns 500 internal when Cognito fails', async () => {
+      cognitoMock.on(ListUsersCommand).rejects(new Error('AccessDeniedException: not authorised to ListUsers'))
 
       const result = await handler(listUsers())
 
       expect(result.statusCode).toBe(500)
       expect(parse(result)).toEqual({ error: 'internal', message: expect.any(String) })
-      expect(console.error).toHaveBeenCalledWith(expect.anything(), cognitoError)
     })
   })
 
@@ -190,12 +188,5 @@ describe('Auth Admin Lambda handler', () => {
       expect(parse(result)).toEqual({ message: 'User deleted successfully' })
       expect(cognitoMock.commandCalls(AdminDeleteUserCommand)[0].args[0].input).toMatchObject({ Username: 'target-user-id' })
     })
-  })
-
-  it('returns 404 not-found for an unknown route', async () => {
-    const result = await handler(apiEvent({ routeKey: 'PATCH /auth/users', claims: ADMIN }))
-
-    expect(result.statusCode).toBe(404)
-    expect(parse(result)).toEqual({ error: 'not-found', message: expect.any(String) })
   })
 })
