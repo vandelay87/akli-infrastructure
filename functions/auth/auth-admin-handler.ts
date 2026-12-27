@@ -7,7 +7,8 @@ import {
   ListUsersInGroupCommand,
   type UserType,
 } from '@aws-sdk/client-cognito-identity-provider'
-import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda'
+import type { AuthRoute, AuthRouteRequest, HttpResult, Routes } from '../http-handler'
+import { createHttpHandler, error, hasGroup, json, missingFields } from '../http-handler'
 
 const cognito = new CognitoIdentityProviderClient({})
 const USER_POOL_ID = process.env.USER_POOL_ID ?? ''
@@ -26,47 +27,22 @@ function normaliseStatus(cognitoStatus: string | undefined): AdminUserStatus {
   return cognitoStatus === 'CONFIRMED' ? 'confirmed' : 'pending'
 }
 
-function json(statusCode: number, body: Record<string, unknown> | readonly Record<string, unknown>[]): APIGatewayProxyStructuredResultV2 {
-  return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-}
-
-function isAdmin(event: APIGatewayProxyEventV2): boolean {
-  const authHeader = event.headers.authorization
-  if (!authHeader) return false
-
-  const token = authHeader.replace(/^bearer\s+/i, '')
-  if (!token) return false
-
-  try {
-    const parts = token.split('.')
-    if (parts.length < 2) return false
-    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString()) as Record<string, unknown>
-    const groups = payload['cognito:groups']
-    return Array.isArray(groups) && groups.includes(ADMIN_GROUP)
-  } catch {
-    return false
+/** A route only an admin may call. */
+function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>): AuthRoute {
+  return {
+    auth: true,
+    run: async (request: AuthRouteRequest) =>
+      hasGroup(request.claims, ADMIN_GROUP) ? run(request) : error(403, 'forbidden', 'Only an admin can manage users.'),
   }
 }
 
-export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
+/** Cognito's response, or undefined when the user already exists. */
+async function unlessUserExists<T>(request: Promise<T>): Promise<T | undefined> {
   try {
-    if (!isAdmin(event)) {
-      return json(403, { error: 'Forbidden' })
-    }
-
-    switch (event.routeKey) {
-      case 'GET /auth/users':
-        return await handleListUsers()
-      case 'POST /auth/users':
-        return await handleCreateUser(event)
-      case 'DELETE /auth/users/{userId}':
-        return await handleDeleteUser(event)
-      default:
-        return json(404, { error: 'Not found' })
-    }
-  } catch (err) {
-    console.error('auth-admin handler error:', err)
-    return json(500, { error: 'Internal server error' })
+    return await request
+  } catch (failure) {
+    if (failure instanceof Error && failure.name === 'UsernameExistsException') return undefined
+    throw failure
   }
 }
 
@@ -96,65 +72,70 @@ async function listAllUsersInGroup(groupName: string): Promise<UserType[]> {
   return users
 }
 
-async function handleListUsers(): Promise<APIGatewayProxyStructuredResultV2> {
-  const [allUsers, adminGroupUsers] = await Promise.all([
-    listAllUsers(),
-    listAllUsersInGroup(ADMIN_GROUP),
-  ])
+export const routes: Routes = {
+  'GET /auth/users': adminOnly(async () => {
+    const [allUsers, adminGroupUsers] = await Promise.all([
+      listAllUsers(),
+      listAllUsersInGroup(ADMIN_GROUP),
+    ])
 
-  const adminUsernames = new Set(
-    adminGroupUsers
-      .map((u) => u.Username)
-      .filter((name): name is string => Boolean(name))
-  )
+    const adminUsernames = new Set(
+      adminGroupUsers
+        .map((u) => u.Username)
+        .filter((name): name is string => Boolean(name))
+    )
 
-  const users: AdminUser[] = allUsers.map((user) => ({
-    email: user.Attributes?.find((attr) => attr.Name === 'email')?.Value ?? '',
-    userId: user.Username ?? '',
-    role: user.Username && adminUsernames.has(user.Username) ? 'admin' : 'contributor',
-    status: normaliseStatus(user.UserStatus),
-  }))
+    const users: AdminUser[] = allUsers.map((user) => ({
+      email: user.Attributes?.find((attr) => attr.Name === 'email')?.Value ?? '',
+      userId: user.Username ?? '',
+      role: user.Username && adminUsernames.has(user.Username) ? 'admin' : 'contributor',
+      status: normaliseStatus(user.UserStatus),
+    }))
 
-  return json(200, users)
+    return json(200, users)
+  }),
+
+  'POST /auth/users': adminOnly(async ({ body }) => {
+    const missing = missingFields(body, ['email', 'role'])
+    if (missing) return missing
+    const email = String(body.email)
+
+    const response = await unlessUserExists(
+      cognito.send(
+        new AdminCreateUserCommand({
+          UserPoolId: USER_POOL_ID,
+          Username: email,
+          UserAttributes: [{ Name: 'email', Value: email }],
+        }),
+      ),
+    )
+    if (!response) return error(409, 'user-exists', 'A user with this email already exists.')
+
+    await cognito.send(
+      new AdminAddUserToGroupCommand({
+        UserPoolId: USER_POOL_ID,
+        Username: email,
+        GroupName: String(body.role),
+      }),
+    )
+
+    return json(201, {
+      userId: response.User?.Username ?? '',
+      email,
+      status: normaliseStatus(response.User?.UserStatus),
+    })
+  }),
+
+  'DELETE /auth/users/{userId}': adminOnly(async ({ event }) => {
+    await cognito.send(
+      new AdminDeleteUserCommand({
+        UserPoolId: USER_POOL_ID,
+        Username: event.pathParameters?.userId,
+      }),
+    )
+
+    return json(200, { message: 'User deleted successfully' })
+  }),
 }
 
-async function handleCreateUser(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const { email, role } = JSON.parse(event.body ?? '{}') as { email?: string; role?: string }
-  if (!email || !role) return json(400, { error: 'email and role are required' })
-
-  const response = await cognito.send(
-    new AdminCreateUserCommand({
-      UserPoolId: USER_POOL_ID,
-      Username: email,
-      UserAttributes: [{ Name: 'email', Value: email }],
-    }),
-  )
-
-  await cognito.send(
-    new AdminAddUserToGroupCommand({
-      UserPoolId: USER_POOL_ID,
-      Username: email,
-      GroupName: role,
-    }),
-  )
-
-  return json(201, {
-    userId: response.User?.Username ?? '',
-    email,
-    status: normaliseStatus(response.User?.UserStatus),
-  })
-}
-
-async function handleDeleteUser(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const userId = event.pathParameters?.userId
-  if (!userId) return json(400, { error: 'userId is required' })
-
-  await cognito.send(
-    new AdminDeleteUserCommand({
-      UserPoolId: USER_POOL_ID,
-      Username: userId,
-    }),
-  )
-
-  return json(200, { message: 'User deleted successfully' })
-}
+export const handler = createHttpHandler(routes)

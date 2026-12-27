@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { routes as authAdminRoutes } from './auth/auth-admin-handler'
 import { routes as authRoutes } from './auth/auth-handler'
 import type { Routes } from './http-handler'
 import { routes as paperPlaneRoutes } from './paper-plane/paper-plane-handler'
@@ -8,6 +9,7 @@ const PROD = join(__dirname, '..', 'terraform', 'prod')
 
 /** Each handler's route table, by the name of the function Terraform deploys it as. */
 const HANDLERS: Record<string, Routes> = {
+  'auth-admin-handler': authAdminRoutes,
   'auth-handler': authRoutes,
   'paper-plane-handler': paperPlaneRoutes,
 }
