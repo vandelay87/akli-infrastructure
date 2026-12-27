@@ -57,6 +57,8 @@ export type ErrorCode =
   | 'internal'
   | 'missing-fields'
   | 'invalid-credentials'
+  | 'forbidden'
+  | 'user-exists'
   | 'invalid-name'
   | 'invalid-player'
   | 'invalid-design'
@@ -68,6 +70,13 @@ export type ErrorCode =
 
 export function error(statusCode: number, code: ErrorCode, message: string, extra: Record<string, unknown> = {}): HttpResult {
   return json(statusCode, { error: code, message, ...extra })
+}
+
+/** A `400 missing-fields` naming each field the body lacks, or undefined when it has them all. */
+export function missingFields(body: Body, fields: string[]): HttpResult | undefined {
+  const missing = fields.filter((field) => !body[field])
+  if (missing.length === 0) return undefined
+  return error(400, 'missing-fields', `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.`, { fields: missing })
 }
 
 export const isObject = (value: unknown): value is Body => typeof value === 'object' && value !== null && !Array.isArray(value)

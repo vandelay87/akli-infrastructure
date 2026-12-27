@@ -5,19 +5,13 @@ import {
   InitiateAuthCommand,
   RespondToAuthChallengeCommand,
 } from '@aws-sdk/client-cognito-identity-provider'
-import type { Body, HttpResult, Routes } from '../http-handler'
-import { createHttpHandler, error, json } from '../http-handler'
+import type { HttpResult, Routes } from '../http-handler'
+import { createHttpHandler, error, json, missingFields } from '../http-handler'
 
 const cognito = new CognitoIdentityProviderClient({})
 const CLIENT_ID = process.env.USER_POOL_CLIENT_ID ?? ''
 
 const invalidCredentials = (message: string) => error(401, 'invalid-credentials', message)
-
-function missingFields(body: Body, fields: string[]): HttpResult | undefined {
-  const missing = fields.filter((field) => !body[field])
-  if (missing.length === 0) return undefined
-  return error(400, 'missing-fields', `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.`, { fields: missing })
-}
 
 /** Cognito's response, or undefined when it rejects the credentials. */
 async function unlessNotAuthorized<T>(request: Promise<T>): Promise<T | undefined> {
