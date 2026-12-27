@@ -55,6 +55,8 @@ export type ErrorCode =
   | 'unauthenticated'
   | 'not-found'
   | 'internal'
+  | 'missing-fields'
+  | 'invalid-credentials'
   | 'invalid-name'
   | 'invalid-player'
   | 'invalid-design'
