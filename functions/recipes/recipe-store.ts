@@ -26,7 +26,7 @@ export type PublishOutcome = ReadOutcome | { readonly outcome: 'invalid'; readon
 
 export type DeleteOutcome = { readonly outcome: 'ok' } | { readonly outcome: 'not_found' }
 
-type InvalidFieldCode = 'invalid_field' | 'invalid_slug' | 'invalid_stepId' | 'duplicate_stepId'
+type InvalidFieldCode = 'invalid-field' | 'invalid-slug' | 'invalid-step-id' | 'duplicate-step-id'
 
 export type PatchOutcome =
   | ReadOutcome
@@ -106,7 +106,7 @@ function editsFrom(body: Readonly<Record<string, unknown>>): { edits: Record<str
   for (const field of Object.keys(EDITABLE_FIELDS) as EditableField[]) {
     if (!(field in body)) continue
     const value = body[field]
-    if (!EDITABLE_FIELDS[field](value)) return { outcome: 'invalid_field', code: 'invalid_field', field }
+    if (!EDITABLE_FIELDS[field](value)) return { outcome: 'invalid_field', code: 'invalid-field', field }
     edits[field] = value
   }
 
@@ -114,8 +114,8 @@ function editsFrom(body: Readonly<Record<string, unknown>>): { edits: Record<str
   if (Array.isArray(edits.steps)) {
     const stepIds = new Set<string>()
     for (const step of edits.steps as Record<string, unknown>[]) {
-      if (typeof step.stepId !== 'string' || !isValidStepId(step.stepId)) return { outcome: 'invalid_field', code: 'invalid_stepId', field: 'steps' }
-      if (stepIds.has(step.stepId)) return { outcome: 'invalid_field', code: 'duplicate_stepId', field: 'steps' }
+      if (typeof step.stepId !== 'string' || !isValidStepId(step.stepId)) return { outcome: 'invalid_field', code: 'invalid-step-id', field: 'steps' }
+      if (stepIds.has(step.stepId)) return { outcome: 'invalid_field', code: 'duplicate-step-id', field: 'steps' }
       stepIds.add(step.stepId)
     }
     edits.steps = (edits.steps as Record<string, unknown>[]).map((step) => ('image' in step ? { ...step, image: withoutProcessedAt(step.image) } : step))
@@ -253,7 +253,7 @@ export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): Reci
       const { slug, ...edits } = parsed.edits
       const slugChange = typeof slug === 'string' && slug !== recipe.slug ? slug : undefined
       if (slugChange !== undefined) {
-        if (!isValidSlug(slugChange)) return { outcome: 'invalid_field', code: 'invalid_slug', field: 'slug' }
+        if (!isValidSlug(slugChange)) return { outcome: 'invalid_field', code: 'invalid-slug', field: 'slug' }
         if (referencesProcessedImage(recipe) || isUploading(recipe, nowSeconds())) return { outcome: 'slug_locked' }
         if (!(await claimSlug(slugChange))) return { outcome: 'slug_taken' }
       }

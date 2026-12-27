@@ -407,10 +407,10 @@ describe('Recipe store edits', () => {
       ['coverImage', 'cover.jpg'],
       ['coverImage', ['cover']],
       ['slug', 12],
-    ])('returns invalid_field for a wrong-typed %s, saving nothing', async (field, value) => {
+    ])('returns invalid-field for a wrong-typed %s, saving nothing', async (field, value) => {
       const store = storeWith(draft())
 
-      expect(await store.patch('recipe-1', { title: 'Renamed', [field]: value })).toEqual({ outcome: 'invalid_field', code: 'invalid_field', field })
+      expect(await store.patch('recipe-1', { title: 'Renamed', [field]: value })).toEqual({ outcome: 'invalid_field', code: 'invalid-field', field })
       expect(await store.getById('recipe-1')).toEqual({ outcome: 'ok', recipe: expect.objectContaining({ title: 'Lamb Ragu' }) })
     })
 
@@ -435,9 +435,9 @@ describe('Recipe store edits', () => {
     })
 
     it.each<[string, unknown[], string]>([
-      ['a step with no stepId', [{ text: 'Sear.' }], 'invalid_stepId'],
-      ['a stepId that is not a UUID', [{ stepId: 'step-1', text: 'Sear.' }], 'invalid_stepId'],
-      ['two steps sharing a stepId', [{ stepId: stepA }, { stepId: stepA }], 'duplicate_stepId'],
+      ['a step with no stepId', [{ text: 'Sear.' }], 'invalid-step-id'],
+      ['a stepId that is not a UUID', [{ stepId: 'step-1', text: 'Sear.' }], 'invalid-step-id'],
+      ['two steps sharing a stepId', [{ stepId: stepA }, { stepId: stepA }], 'duplicate-step-id'],
     ])('refuses %s', async (_, steps, code) => {
       expect(await storeWith(draft()).patch('recipe-1', { steps })).toEqual({ outcome: 'invalid_field', code, field: 'steps' })
     })
@@ -457,8 +457,8 @@ describe('Recipe store edits', () => {
       expect(await store.getPublishedBySlug('lamb-ragu')).toEqual({ outcome: 'not_found' })
     })
 
-    it('returns invalid_slug for a slug that breaks the slug rules', async () => {
-      expect(await storeWith(row()).patch('recipe-1', { slug: 'Not A Slug' })).toEqual({ outcome: 'invalid_field', code: 'invalid_slug', field: 'slug' })
+    it('returns invalid-slug for a slug that breaks the slug rules', async () => {
+      expect(await storeWith(row()).patch('recipe-1', { slug: 'Not A Slug' })).toEqual({ outcome: 'invalid_field', code: 'invalid-slug', field: 'slug' })
     })
 
     it('accepts the current slug while the Slug Lock holds', async () => {
