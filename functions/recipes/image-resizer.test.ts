@@ -20,11 +20,11 @@ const NOW = new Date('2026-12-19T12:00:00Z')
 const STEP_ID = '9d904a59-e83f-43b8-9f40-fbdb3008974c'
 const COVER_UPLOAD = 'uploads/recipes/abc/cover'
 
-function makeS3Event(key: string, bucket = BUCKET): S3Event {
+const makeS3Event = (key: string, bucket = BUCKET): S3Event => {
   return { Records: [{ s3: { bucket: { name: bucket }, object: { key } } }] } as unknown as S3Event
 }
 
-function recipeRow(overrides: Record<string, unknown> = {}): RecipeRow {
+const recipeRow = (overrides: Record<string, unknown> = {}): RecipeRow => {
   return {
     id: 'recipe-1',
     slug: 'abc',
@@ -36,7 +36,7 @@ function recipeRow(overrides: Record<string, unknown> = {}): RecipeRow {
   }
 }
 
-function setup(...rows: RecipeRow[]) {
+const setup = (...rows: RecipeRow[]) => {
   const store = createRecipeStore({ persistence: createInMemoryRecipePersistence(rows), clock: () => NOW })
   return { store, resize: createImageResizer({ store, s3: new S3Client({}), bucketName: BUCKET }) }
 }
@@ -49,7 +49,7 @@ const deletedVariants = () =>
     return call.args[0].input.Delete?.Objects?.map((object) => object.Key) ?? []
   })
 
-async function processedAtOf(store: RecipeStore) {
+const processedAtOf = async (store: RecipeStore) => {
   const result = await store.getById('recipe-1')
   if (result.outcome !== 'ok') throw new Error('recipe missing')
   return { cover: result.recipe.coverImage?.processedAt, step: result.recipe.steps?.[0].image?.processedAt }

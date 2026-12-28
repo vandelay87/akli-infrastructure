@@ -9,14 +9,14 @@ export interface RecipeImageCleanupDeps {
   readonly bucketName: string
 }
 
-export function createRecipeImageCleanup({ s3, bucketName }: RecipeImageCleanupDeps) {
-  async function deleteKeys(keys: readonly string[]): Promise<void> {
+export const createRecipeImageCleanup = ({ s3, bucketName }: RecipeImageCleanupDeps) => {
+  const deleteKeys = async (keys: readonly string[]): Promise<void> => {
     if (keys.length === 0) return
     const result = await s3.send(new DeleteObjectsCommand({ Bucket: bucketName, Delete: { Objects: keys.map((Key) => ({ Key })) } }))
     if (result.Errors?.length) throw new Error(`Could not delete recipe images: ${result.Errors.map(({ Key, Code }) => `${Key} (${Code})`).join(', ')}`)
   }
 
-  async function removeOlderThan(prefix: string, removedAt: Date): Promise<void> {
+  const removeOlderThan = async (prefix: string, removedAt: Date): Promise<void> => {
     let token: string | undefined
     do {
       const page = await s3.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix, ContinuationToken: token }))
@@ -41,7 +41,7 @@ export function createRecipeImageCleanup({ s3, bucketName }: RecipeImageCleanupD
 
 const s3Client = new S3Client({})
 
-export async function handler(event: DynamoDBStreamEvent): Promise<void> {
+export const handler = async (event: DynamoDBStreamEvent): Promise<void> => {
   const bucketName = process.env.IMAGE_BUCKET_NAME
   if (!bucketName) throw new Error('IMAGE_BUCKET_NAME not set')
   await createRecipeImageCleanup({ s3: s3Client, bucketName })(event)

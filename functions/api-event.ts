@@ -21,7 +21,7 @@ export interface ApiEventOptions {
  * An HTTP API event as API Gateway sends it, with the JWT authorizer's claims
  * as flat strings and groups in its `"[a b]"` form. Test support only.
  */
-export function apiEvent({ routeKey, body, claims, headers = {}, pathParameters, queryStringParameters }: ApiEventOptions): APIGatewayProxyEventV2 {
+export const apiEvent = ({ routeKey, body, claims, headers = {}, pathParameters, queryStringParameters }: ApiEventOptions): APIGatewayProxyEventV2 => {
   const [method, template] = routeKey.split(' ')
   const path = template.replace(/\{(\w+)\}/g, (match, name: string) => pathParameters?.[name] ?? match)
   const event = {
@@ -51,7 +51,7 @@ export function apiEvent({ routeKey, body, claims, headers = {}, pathParameters,
   return event as APIGatewayProxyEventV2
 }
 
-function flatClaims({ sub, email, name, groups }: ApiEventClaims): Record<string, string> {
+const flatClaims = ({ sub, email, name, groups }: ApiEventClaims): Record<string, string> => {
   return {
     sub,
     ...(email === undefined ? {} : { email }),

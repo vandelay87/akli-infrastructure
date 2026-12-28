@@ -22,13 +22,13 @@ export interface Outcome {
 
 const noEntry = (playerId: string): Outcome => ({ code: 1, message: `Player ${playerId} has no entry.` })
 
-async function deleteEntry(entries: EntriesStore, playerId: string): Promise<Outcome> {
+const deleteEntry = async (entries: EntriesStore, playerId: string): Promise<Outcome> => {
   const old = await entries.deleteEntry(playerId)
   if (!old) return noEntry(playerId)
   return { code: 0, message: `Deleted the entry of player ${playerId}: "${old.displayName}", ${old.distance} m.` }
 }
 
-async function renameEntry(entries: EntriesStore, playerId: string, name: string, now: string): Promise<Outcome> {
+const renameEntry = async (entries: EntriesStore, playerId: string, name: string, now: string): Promise<Outcome> => {
   const check = checkDisplayName(name)
   if (!check.valid) return { code: 1, message: check.message }
   if (!(await entries.rename(playerId, check.name, now))) return noEntry(playerId)
@@ -46,7 +46,7 @@ const USAGE = [
  * `['rename', '<playerId>', 'New', 'Name']`. Exit code 0 on success, 1 when
  * the entry or name is refused, 2 for bad usage.
  */
-export async function moderate(args: string[], { entries, now }: ModerationDeps): Promise<Outcome> {
+export const moderate = async (args: string[], { entries, now }: ModerationDeps): Promise<Outcome> => {
   const [command, playerId, ...rest] = args
   if (command === 'delete' && playerId && rest.length === 0) return deleteEntry(entries, playerId)
   if (command === 'rename' && playerId) return renameEntry(entries, playerId, rest.join(' '), now())

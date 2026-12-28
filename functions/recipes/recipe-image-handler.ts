@@ -7,7 +7,7 @@ import { isValidStepId, type Slot } from './recipe-image'
 import { createDynamoRecipePersistence } from './recipe-persistence-dynamodb'
 import { createRecipeStore, type RecipeStore } from './recipe-store'
 
-export function createRecipeImageRoutes(store: RecipeStore): Routes {
+export const createRecipeImageRoutes = (store: RecipeStore): Routes => {
   return {
     'POST /recipes/images/upload-url': {
       auth: true,

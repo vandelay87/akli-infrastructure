@@ -14,7 +14,7 @@ const CLIENT_ID = process.env.USER_POOL_CLIENT_ID ?? ''
 const invalidCredentials = (message: string) => error(401, 'invalid-credentials', message)
 
 /** Cognito's response, or undefined when it rejects the credentials. */
-async function unlessNotAuthorized<T>(request: Promise<T>): Promise<T | undefined> {
+const unlessNotAuthorized = async <T>(request: Promise<T>): Promise<T | undefined> => {
   try {
     return await request
   } catch (failure) {
@@ -23,12 +23,12 @@ async function unlessNotAuthorized<T>(request: Promise<T>): Promise<T | undefine
   }
 }
 
-function requireAuthResult(result: AuthenticationResultType | undefined): AuthenticationResultType {
+const requireAuthResult = (result: AuthenticationResultType | undefined): AuthenticationResultType => {
   if (!result) throw new Error('Cognito returned no authentication result')
   return result
 }
 
-function sessionTokens(result: AuthenticationResultType | undefined): HttpResult {
+const sessionTokens = (result: AuthenticationResultType | undefined): HttpResult => {
   const { AccessToken, IdToken, RefreshToken } = requireAuthResult(result)
   return json(200, { accessToken: AccessToken, idToken: IdToken, refreshToken: RefreshToken })
 }

@@ -101,7 +101,7 @@ const withoutProcessedAt = (image: unknown): unknown => {
   return rest
 }
 
-function editsFrom(body: Readonly<Record<string, unknown>>): { edits: Record<string, unknown> } | InvalidField {
+const editsFrom = (body: Readonly<Record<string, unknown>>): { edits: Record<string, unknown> } | InvalidField => {
   const edits: Record<string, unknown> = {}
   for (const field of Object.keys(EDITABLE_FIELDS) as EditableField[]) {
     if (!(field in body)) continue
@@ -128,7 +128,7 @@ const referencesProcessedImage = (recipe: Recipe): boolean =>
 
 const isUploading = (recipe: Recipe, nowSeconds: number): boolean => recipe.uploadsLapseAt !== undefined && recipe.uploadsLapseAt > nowSeconds
 
-function droppedImages(before: Recipe, edits: Readonly<Record<string, unknown>>): RecipeImage[] {
+const droppedImages = (before: Recipe, edits: Readonly<Record<string, unknown>>): RecipeImage[] => {
   const { slug } = before
   if (slug === undefined) return []
   const dropped = 'coverImage' in edits && edits.coverImage === null ? [coverImageOf(slug)] : []
@@ -142,7 +142,7 @@ function droppedImages(before: Recipe, edits: Readonly<Record<string, unknown>>)
 
 const isBlank = (value: unknown): boolean => typeof value !== 'string' || value.trim().length === 0
 
-function publishErrors(recipe: Recipe): PublishErrors {
+const publishErrors = (recipe: Recipe): PublishErrors => {
   const errors: PublishErrors = {}
   if (isBlank(recipe.title)) errors.title = 'title is required'
   if (isBlank(recipe.intro)) errors.intro = 'intro is required'
@@ -167,14 +167,14 @@ function publishErrors(recipe: Recipe): PublishErrors {
   return errors
 }
 
-export function createRecipeStore({ persistence, clock }: RecipeStoreDeps): RecipeStore {
+export const createRecipeStore = ({ persistence, clock }: RecipeStoreDeps): RecipeStore => {
   const nowSeconds = (): number => clock().getTime() / 1000
   const freshExpiry = (): number => Math.floor(nowSeconds()) + DRAFT_EXPIRY_SECONDS
   const isLive = (recipe: Recipe): boolean => typeof recipe.ttl !== 'number' || recipe.ttl > nowSeconds()
   const live = (recipes: Recipe[]): Recipe[] => recipes.filter(isLive)
   const found = (recipe: Recipe | undefined): ReadOutcome => (recipe && isLive(recipe) ? { outcome: 'ok', recipe } : NOT_FOUND)
 
-  async function claimSlug(slug: string): Promise<boolean> {
+  const claimSlug = async (slug: string): Promise<boolean> => {
     const holders = await persistence.findBySlug(slug)
     if (holders.some(isLive)) return false
     for (const expired of holders) {

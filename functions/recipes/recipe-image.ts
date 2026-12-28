@@ -36,7 +36,7 @@ export const RESERVED_SLUGS: readonly string[] = ['new', 'admin', 'drafts', 'ima
 
 const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 
-export function isValidSlug(slug: string): boolean {
+export const isValidSlug = (slug: string): boolean => {
   if (slug.length < 1 || slug.length > 100) return false
   if (!SLUG_REGEX.test(slug)) return false
   if (RESERVED_SLUGS.includes(slug)) return false
@@ -45,7 +45,7 @@ export function isValidSlug(slug: string): boolean {
 
 const STEP_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
-export function isValidStepId(stepId: string): boolean {
+export const isValidStepId = (stepId: string): boolean => {
   return STEP_ID_REGEX.test(stepId)
 }
 
@@ -56,7 +56,7 @@ const parseSlot = (name: string): Slot | undefined => {
   return isValidStepId(stepId) ? { kind: 'step', stepId } : undefined
 }
 
-export function parseUploadKey(key: string): RecipeImage | undefined {
+export const parseUploadKey = (key: string): RecipeImage | undefined => {
   if (!key.startsWith(UPLOAD_PREFIX)) return undefined
   const segments = key.slice(UPLOAD_PREFIX.length).split('/')
   if (segments.length !== 2) return undefined

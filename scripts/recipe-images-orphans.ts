@@ -25,7 +25,7 @@ export interface OrphanDeps {
   readonly startedAt: Date
 }
 
-async function slugPrefixesUnder(root: string, { s3, bucketName }: OrphanDeps): Promise<string[]> {
+const slugPrefixesUnder = async (root: string, { s3, bucketName }: OrphanDeps): Promise<string[]> => {
   const prefixes: string[] = []
   let token: string | undefined
   do {
@@ -38,7 +38,7 @@ async function slugPrefixesUnder(root: string, { s3, bucketName }: OrphanDeps): 
 
 const slugOf = (root: string, prefix: string): string => prefix.slice(root.length, -1)
 
-async function orphanedPrefixes(deps: OrphanDeps): Promise<string[]> {
+const orphanedPrefixes = async (deps: OrphanDeps): Promise<string[]> => {
   const orphaned: string[] = []
   for (const root of [PROCESSED_PREFIX, UPLOAD_PREFIX]) {
     for (const prefix of await slugPrefixesUnder(root, deps)) {
@@ -49,7 +49,7 @@ async function orphanedPrefixes(deps: OrphanDeps): Promise<string[]> {
   return orphaned
 }
 
-async function deletePrefix(prefix: string, { s3, bucketName, startedAt }: OrphanDeps): Promise<void> {
+const deletePrefix = async (prefix: string, { s3, bucketName, startedAt }: OrphanDeps): Promise<void> => {
   let token: string | undefined
   do {
     const page = await s3.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix, ContinuationToken: token }))
@@ -70,7 +70,7 @@ const USAGE = ['Usage:', '  pnpm recipe-images:orphans          report orphaned 
  * Reports the orphaned prefixes, or deletes them given `--apply`. Exit code 0
  * on success, 2 for bad usage.
  */
-export async function removeOrphanedImages(args: string[], deps: OrphanDeps): Promise<Outcome> {
+export const removeOrphanedImages = async (args: string[], deps: OrphanDeps): Promise<Outcome> => {
   if (args.length > 1 || (args.length === 1 && args[0] !== '--apply')) return { code: 2, message: USAGE }
   const orphaned = await orphanedPrefixes(deps)
   const list = orphaned.map((prefix) => `  ${prefix}`).join('\n')
@@ -83,7 +83,7 @@ export async function removeOrphanedImages(args: string[], deps: OrphanDeps): Pr
 
 const REGION = 'eu-west-2'
 
-async function productionDeps(): Promise<OrphanDeps> {
+const productionDeps = async (): Promise<OrphanDeps> => {
   const { Account } = await new STSClient({ region: REGION }).send(new GetCallerIdentityCommand({}))
   const s3 = new S3Client({ region: REGION })
   const bucketName = `akli-recipe-images-${Account}-${REGION}`

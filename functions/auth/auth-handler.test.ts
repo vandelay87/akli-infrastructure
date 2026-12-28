@@ -15,7 +15,7 @@ const USER = { sub: 'user-1', email: 'user@example.com' }
 
 const parse = (result: APIGatewayProxyStructuredResultV2) => JSON.parse(result.body as string)
 
-function notAuthorized(): Error {
+const notAuthorized = (): Error => {
   const failure = new Error('Incorrect username or password.')
   failure.name = 'NotAuthorizedException'
   return failure

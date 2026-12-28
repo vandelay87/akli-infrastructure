@@ -37,14 +37,14 @@ const PLAYER_LIMIT: Limit = { max: 20, windowSeconds: 60 }
 /** Writes one IP address may make per minute, looser for players sharing a network. */
 const IP_LIMIT: Limit = { max: 60, windowSeconds: 60 }
 
-function rateLimited(retryAfterSeconds: number): HttpResult {
+const rateLimited = (retryAfterSeconds: number): HttpResult => {
   const response = error(429, 'rate-limited', 'Too many requests. Wait a minute and try again.')
   return { ...response, headers: { ...response.headers, 'Retry-After': String(retryAfterSeconds) } }
 }
 
 const invalidDesign = (reasons: unknown[]) => error(400, 'invalid-design', 'This plane cannot be flown.', { reasons })
 
-function isPlayerId(value: unknown): value is string {
+const isPlayerId = (value: unknown): value is string => {
   return typeof value === 'string' && PLAYER_ID.test(value)
 }
 
@@ -52,7 +52,7 @@ function isPlayerId(value: unknown): value is string {
  * A throw on the grid the game produces (0.5° angles, whole-percent power,
  * whole-centimetre release height), keeping only a throw's fields.
  */
-function asThrow(value: unknown): Throw | undefined {
+const asThrow = (value: unknown): Throw | undefined => {
   if (!isValidThrow(value)) return undefined
   const { angle, power, releaseHeight } = value
   return { angle, power, releaseHeight }
@@ -65,7 +65,7 @@ export interface PaperPlaneHandlerDeps {
   clock: () => Date
 }
 
-export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clock }: PaperPlaneHandlerDeps): Routes {
+export const createPaperPlaneRoutes = ({ entries, limiter, isFromCloudFront, clock }: PaperPlaneHandlerDeps): Routes => {
   const { rescoreEntry } = createRescore(entries)
 
   /**
@@ -75,14 +75,14 @@ export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clo
    * trusted on a request that proves it came through CloudFront; any other
    * request is limited by its connecting address.
    */
-  async function clientIp(event: APIGatewayProxyEventV2): Promise<string> {
+  const clientIp = async (event: APIGatewayProxyEventV2): Promise<string> => {
     const viewer = event.headers?.['cloudfront-viewer-address']
     if (!viewer || !(await isFromCloudFront(event.headers, clock().getTime()))) return event.requestContext.http.sourceIp
     return viewer.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')
   }
 
   /** Counts a write against `key`, or returns the 429 to send if it is over `limit`. */
-  async function limit(key: string, max: Limit): Promise<HttpResult | undefined> {
+  const limit = async (key: string, max: Limit): Promise<HttpResult | undefined> => {
     const allowance = await limiter.take(key, max, clock().getTime())
     return allowance.allowed ? undefined : rateLimited(allowance.retryAfterSeconds)
   }
@@ -90,7 +90,7 @@ export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clo
   const limitIp = async (event: APIGatewayProxyEventV2) => limit(`ip#${await clientIp(event)}`, IP_LIMIT)
   const limitPlayer = (playerId: string) => limit(`player#${playerId}`, PLAYER_LIMIT)
 
-  async function submit(event: APIGatewayProxyEventV2, body: Body): Promise<HttpResult> {
+  const submit = async (event: APIGatewayProxyEventV2, body: Body): Promise<HttpResult> => {
     const ipLimited = await limitIp(event)
     if (ipLimited) return ipLimited
 
@@ -155,7 +155,7 @@ export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clo
     return json(200, { distance, newBest, rank })
   }
 
-  async function rename(event: APIGatewayProxyEventV2, body: Body): Promise<HttpResult> {
+  const rename = async (event: APIGatewayProxyEventV2, body: Body): Promise<HttpResult> => {
     const ipLimited = await limitIp(event)
     if (ipLimited) return ipLimited
 
@@ -173,7 +173,7 @@ export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clo
     return json(200, { displayName: name.name })
   }
 
-  async function playerEntry(event: APIGatewayProxyEventV2): Promise<HttpResult> {
+  const playerEntry = async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
     const playerId = event.pathParameters?.playerId
     if (!isPlayerId(playerId)) return invalidPlayer()
 
@@ -187,7 +187,7 @@ export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clo
     })
   }
 
-  async function list(event: APIGatewayProxyEventV2): Promise<HttpResult> {
+  const list = async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
     const page = await leaderboardPage(entries, event.queryStringParameters?.cursor)
     return page ? json(200, page) : invalidCursor()
   }
@@ -197,7 +197,7 @@ export function createPaperPlaneRoutes({ entries, limiter, isFromCloudFront, clo
    * deterministic, and rescoring keeps stored distances on the current
    * version, so this is the flight that earned the distance.
    */
-  async function replay(event: APIGatewayProxyEventV2): Promise<HttpResult> {
+  const replay = async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
     const entryId = event.pathParameters?.entryId
     if (!isEntryId(entryId)) return unknownEntry()
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-export function block(source: string, header: RegExp): string {
+export const block = (source: string, header: RegExp): string => {
   const start = source.search(header)
   if (start < 0) throw new Error(`No block matching ${header}`)
   let depth = 0
@@ -11,7 +11,7 @@ export function block(source: string, header: RegExp): string {
   throw new Error(`Unterminated block matching ${header}`)
 }
 
-function nestedBlocks(source: string, name: string): string[] {
+const nestedBlocks = (source: string, name: string): string[] => {
   const found: string[] = []
   let rest = source
   const header = new RegExp(`\\n\\s*${name}\\s*\\{`)
@@ -41,7 +41,7 @@ export interface TerraformIndex {
  * A DynamoDB table's key, attributes, indexes and TTL attribute as a
  * Terraform file declares them, for checking an adapter's schema constant. Test support only.
  */
-export function terraformTable(path: string, resource: string) {
+export const terraformTable = (path: string, resource: string) => {
   const table = block(readFileSync(path, 'utf8'), new RegExp(`resource "aws_dynamodb_table" "${resource}"`))
   const ttl = nestedBlocks(table, 'ttl').find((definition) => /enabled\s*=\s*true/.test(definition))
   return {

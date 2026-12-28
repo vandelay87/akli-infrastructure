@@ -2,7 +2,7 @@ import type { RateLimiter } from './paper-plane-rate-limiter'
 import { windowOf } from './paper-plane-rate-limiter'
 
 /** The rate limiter for tests: a count per key and window in a map. */
-export function createInMemoryRateLimiter(): RateLimiter {
+export const createInMemoryRateLimiter = (): RateLimiter => {
   const counts = new Map<string, number>()
 
   return {

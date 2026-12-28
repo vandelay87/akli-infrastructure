@@ -49,7 +49,7 @@ interface Condition {
 const LIVE = 'attribute_exists(#cId) AND (attribute_not_exists(#cTtl) OR #cTtl > :cNow)'
 const AT_SLUG = `${LIVE} AND #cSlug = :cSlug`
 
-function uploadsLapsed(uploadKeys: readonly string[]): Pick<Condition, 'ConditionExpression' | 'ExpressionAttributeNames'> & { ExpressionAttributeValues: Record<string, unknown> } {
+const uploadsLapsed = (uploadKeys: readonly string[]): Pick<Condition, 'ConditionExpression' | 'ExpressionAttributeNames'> & { ExpressionAttributeValues: Record<string, unknown> } => {
   if (uploadKeys.length === 0) {
     return {
       ConditionExpression: '(attribute_not_exists(#cUploads) OR size(#cUploads) = :cZero)',
@@ -64,7 +64,7 @@ function uploadsLapsed(uploadKeys: readonly string[]): Pick<Condition, 'Conditio
   }
 }
 
-function conditionFor(precondition: Precondition, uploadKeys: readonly string[] = []): Condition {
+const conditionFor = (precondition: Precondition, uploadKeys: readonly string[] = []): Condition => {
   switch (precondition.kind) {
     case 'absent':
       return { ConditionExpression: 'attribute_not_exists(#cId)', ExpressionAttributeNames: { '#cId': 'id' } }
@@ -109,8 +109,8 @@ export interface DynamoRecipePersistenceConfig {
   readonly pageSize?: number
 }
 
-export function createDynamoRecipePersistence({ client, s3, tableName, bucketName, pageSize }: DynamoRecipePersistenceConfig): RecipePersistence {
-  async function queryAll(input: Omit<QueryCommandInput, 'TableName' | 'ExclusiveStartKey' | 'Limit'>): Promise<RecipeRow[]> {
+export const createDynamoRecipePersistence = ({ client, s3, tableName, bucketName, pageSize }: DynamoRecipePersistenceConfig): RecipePersistence => {
+  const queryAll = async (input: Omit<QueryCommandInput, 'TableName' | 'ExclusiveStartKey' | 'Limit'>): Promise<RecipeRow[]> => {
     const rows: RecipeRow[] = []
     let startKey: Record<string, unknown> | undefined
     do {
@@ -123,7 +123,7 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     return rows
   }
 
-  async function deleteKeys(keys: readonly string[]): Promise<void> {
+  const deleteKeys = async (keys: readonly string[]): Promise<void> => {
     for (let start = 0; start < keys.length; start += S3_DELETE_LIMIT) {
       const objects = keys.slice(start, start + S3_DELETE_LIMIT).map((Key) => ({ Key }))
       const result = await s3.send(new DeleteObjectsCommand({ Bucket: bucketName, Delete: { Objects: objects } }))
@@ -131,7 +131,7 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     }
   }
 
-  async function ensureEmptyMaps(id: string, attributes: readonly string[]): Promise<void> {
+  const ensureEmptyMaps = async (id: string, attributes: readonly string[]): Promise<void> => {
     if (attributes.length === 0) return
     try {
       await client.send(
@@ -149,14 +149,14 @@ export function createDynamoRecipePersistence({ client, s3, tableName, bucketNam
     }
   }
 
-  async function uploadsOf(id: string): Promise<Record<string, number>> {
+  const uploadsOf = async (id: string): Promise<Record<string, number>> => {
     const result = await client.send(
       new GetCommand({ TableName: tableName, Key: { id }, ConsistentRead: true, ProjectionExpression: '#uploads', ExpressionAttributeNames: { '#uploads': 'uploadsInProgress' } }),
     )
     return (result.Item?.uploadsInProgress as Record<string, number> | undefined) ?? {}
   }
 
-  async function getById(id: string): Promise<Recipe | undefined> {
+  const getById = async (id: string): Promise<Recipe | undefined> => {
     const result = await client.send(new GetCommand({ TableName: tableName, Key: { id }, ConsistentRead: true }))
     return result.Item ? recipeFromRow(result.Item) : undefined
   }

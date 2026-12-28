@@ -16,7 +16,7 @@ const blockBody = (definition: string) => definition.slice(definition.indexOf('{
  * Every route of every `http-api` module in a Terraform root, followed through
  * the module's `functions` to the Lambda function it reaches. Test support only.
  */
-export function terraformRoutes(dir: string): TerraformRoute[] {
+export const terraformRoutes = (dir: string): TerraformRoute[] => {
   const source = readdirSync(dir)
     .filter((file) => file.endsWith('.tf'))
     .map((file) => readFileSync(join(dir, file), 'utf8'))

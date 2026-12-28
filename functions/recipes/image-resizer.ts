@@ -21,7 +21,7 @@ export interface ImageResizerDeps {
   readonly bucketName: string
 }
 
-export function createImageResizer({ store, s3, bucketName }: ImageResizerDeps) {
+export const createImageResizer = ({ store, s3, bucketName }: ImageResizerDeps) => {
   return async function resize(event: S3Event): Promise<void> {
     for (const record of event.Records) {
       const key = record.s3.object.key
@@ -61,13 +61,13 @@ export function createImageResizer({ store, s3, bucketName }: ImageResizerDeps) 
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({}))
 const s3Client = new S3Client({})
 
-function requireEnv(name: string): string {
+const requireEnv = (name: string): string => {
   const value = process.env[name]
   if (!value) throw new Error(`${name} not set`)
   return value
 }
 
-export async function handler(event: S3Event): Promise<void> {
+export const handler = async (event: S3Event): Promise<void> => {
   const bucketName = requireEnv('IMAGE_BUCKET_NAME')
   const tableName = requireEnv('TABLE_NAME')
   const store = createRecipeStore({

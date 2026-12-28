@@ -8,7 +8,7 @@ export interface InMemoryRecipePersistence extends RecipePersistence {
   readonly deletedImages: readonly RecipeImage[]
 }
 
-export function createInMemoryRecipePersistence(seed: readonly RecipeRow[] = []): InMemoryRecipePersistence {
+export const createInMemoryRecipePersistence = (seed: readonly RecipeRow[] = []): InMemoryRecipePersistence => {
   const rows = new Map<string, RecipeRow>(seed.map((row) => [row.id as string, row]))
   const deletedImages: RecipeImage[] = []
 

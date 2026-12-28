@@ -6,7 +6,7 @@ import { createRecipeStore } from './recipe-store'
 const NOW = new Date('2026-12-19T12:00:00Z')
 const NOW_SECONDS = NOW.getTime() / 1000
 
-function row(overrides: Record<string, unknown> = {}): RecipeRow {
+const row = (overrides: Record<string, unknown> = {}): RecipeRow => {
   return {
     id: 'recipe-1',
     slug: 'lamb-ragu',
@@ -25,7 +25,7 @@ const draft = (overrides: Record<string, unknown> = {}) =>
 const expiredDraft = (overrides: Record<string, unknown> = {}) =>
   row({ status: 'draft', ttl: NOW_SECONDS - 1, ...overrides })
 
-function setup(...rows: RecipeRow[]) {
+const setup = (...rows: RecipeRow[]) => {
   const persistence = createInMemoryRecipePersistence(rows)
   return { persistence, store: createRecipeStore({ persistence, clock: () => NOW }) }
 }
@@ -498,7 +498,7 @@ describe('Recipe store edits', () => {
     })
 
     describe('when the recipe changes between the read and the commit', () => {
-      function racing(before: RecipeRow, atCommit: RecipeRow) {
+      const racing = (before: RecipeRow, atCommit: RecipeRow) => {
         const persistence = createInMemoryRecipePersistence([atCommit])
         const stale = createInMemoryRecipePersistence([before])
         return createRecipeStore({ persistence: { ...persistence, getById: stale.getById }, clock: () => NOW })
@@ -614,7 +614,7 @@ describe('Recipe store image uploads', () => {
   const stepId = 'a0000000-0000-4000-8000-000000000001'
   const cover = { kind: 'cover' } as const
 
-  function clocked(...rows: RecipeRow[]) {
+  const clocked = (...rows: RecipeRow[]) => {
     const persistence = createInMemoryRecipePersistence(rows)
     const clock = { now: NOW }
     return { persistence, clock, store: createRecipeStore({ persistence, clock: () => clock.now }) }
