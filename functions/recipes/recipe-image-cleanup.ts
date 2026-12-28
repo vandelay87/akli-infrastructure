@@ -26,7 +26,7 @@ export const createRecipeImageCleanup = ({ s3, bucketName }: RecipeImageCleanupD
     } while (token)
   }
 
-  return async function cleanUp(event: DynamoDBStreamEvent): Promise<void> {
+  return async (event: DynamoDBStreamEvent): Promise<void> => {
     for (const record of event.Records) {
       if (record.eventName !== 'REMOVE') continue
       const { OldImage: oldImage, ApproximateCreationDateTime: removedAtSeconds } = record.dynamodb ?? {}

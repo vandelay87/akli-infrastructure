@@ -43,7 +43,7 @@ export const createOriginCheck = ({ client, secretArn }: OriginCheckConfig): Ori
    * cannot be read, nothing is trusted, so requests are still served, limited
    * by their connecting address.
    */
-  return async function isFromCloudFront(headers, nowMs) {
+  return async (headers, nowMs) => {
     const sent = headers?.['x-origin-verify']
     if (!sent) return false
     let secret: string

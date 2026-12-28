@@ -65,7 +65,7 @@ describe('PATCH /recipes/{id}', () => {
 
   const setupWith = (persistence: RecipePersistence) => {
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
-    return async function patch(body: unknown, { claims = ADMIN, id = 'recipe-uuid-1' }: { claims?: ApiEventClaims; id?: string } = {}) {
+    return async (body: unknown, { claims = ADMIN, id = 'recipe-uuid-1' }: { claims?: ApiEventClaims; id?: string } = {}) => {
       return response(await routes(apiEvent({ routeKey: 'PATCH /recipes/{id}', claims, pathParameters: { id }, body })))
     }
   }

@@ -50,7 +50,7 @@ const best = (playerId: string, distance: number, now: string): NewBest => {
   }
 }
 
-const sequentialIds = (): () => string => {
+const sequentialIds = (): (() => string) => {
   let next = 0
   return () => `minted-${++next}`
 }

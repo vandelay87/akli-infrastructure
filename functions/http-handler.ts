@@ -123,7 +123,7 @@ const claimsOf = (event: APIGatewayProxyEventV2): Claims | undefined => {
 const invalidRequest = () => error(400, 'invalid-request', 'Request body must be a JSON object.')
 
 export const createHttpHandler = (routes: Routes) => {
-  return async function handler(event: APIGatewayProxyEventV2): Promise<HttpResult> {
+  return async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
     const route = Object.hasOwn(routes, event.routeKey) ? routes[event.routeKey] : undefined
     if (!route) return error(404, 'not-found', 'There is no route for this request.')
     if (route.body === 'required' && !event.body) return invalidRequest()

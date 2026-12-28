@@ -22,7 +22,7 @@ export interface ImageResizerDeps {
 }
 
 export const createImageResizer = ({ store, s3, bucketName }: ImageResizerDeps) => {
-  return async function resize(event: S3Event): Promise<void> {
+  return async (event: S3Event): Promise<void> => {
     for (const record of event.Records) {
       const key = record.s3.object.key
       const sourceBucket = record.s3.bucket.name
