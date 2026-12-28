@@ -20,7 +20,7 @@ const design = {
 
 const silhouette = { wing: [{ x: 0, y: 100 }, { x: 100, y: 180 }] }
 
-function entry(playerId: string, distance: number, overrides: Partial<StoredEntry> = {}): StoredEntry {
+const entry = (playerId: string, distance: number, overrides: Partial<StoredEntry> = {}): StoredEntry => {
   return {
     playerId,
     entryId: `entry-${playerId}`,
@@ -37,7 +37,7 @@ function entry(playerId: string, distance: number, overrides: Partial<StoredEntr
   }
 }
 
-function best(playerId: string, distance: number, now: string): NewBest {
+const best = (playerId: string, distance: number, now: string): NewBest => {
   return {
     playerId,
     displayName: `Pilot ${playerId}`,
@@ -50,12 +50,12 @@ function best(playerId: string, distance: number, now: string): NewBest {
   }
 }
 
-function sequentialIds(): () => string {
+const sequentialIds = (): (() => string) => {
   let next = 0
   return () => `minted-${++next}`
 }
 
-export function describeEntriesStoreContract(name: string, setup: EntriesSetup): void {
+export const describeEntriesStoreContract = (name: string, setup: EntriesSetup): void => {
   describe(`${name} entries store contract`, () => {
     const store = (entries: readonly StoredEntry[] = []) => setup(entries, sequentialIds())
 

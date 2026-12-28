@@ -18,7 +18,7 @@ export interface RateLimiter {
 }
 
 /** The window `nowMs` falls in, and how many whole seconds are left of it. */
-export function windowOf(limit: Limit, nowMs: number) {
+export const windowOf = (limit: Limit, nowMs: number) => {
   const windowMs = limit.windowSeconds * 1000
   const start = Math.floor(nowMs / windowMs) * windowMs
   const end = start + windowMs

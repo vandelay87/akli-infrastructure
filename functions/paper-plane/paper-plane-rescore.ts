@@ -13,7 +13,7 @@ import { createDynamoEntriesStore } from './paper-plane-entries-dynamodb'
  * nothing.
  */
 
-function reflown(entry: StoredEntry): Rescored {
+const reflown = (entry: StoredEntry): Rescored => {
   return {
     distance: simulateFlight(entry.design, entry.throw, CALM_CONDITIONS).distance,
     silhouette: deriveSilhouette(entry.design),
@@ -22,11 +22,11 @@ function reflown(entry: StoredEntry): Rescored {
 }
 
 /** Point by point, since DynamoDB does not keep a map's key order. */
-function sameSilhouette(a: Silhouette | undefined, b: Silhouette): boolean {
+const sameSilhouette = (a: Silhouette | undefined, b: Silhouette): boolean => {
   return a?.wing?.length === b.wing.length && a.wing.every((point, i) => point.x === b.wing[i].x && point.y === b.wing[i].y)
 }
 
-function isCurrent(entry: StoredEntry, rescored: Rescored): boolean {
+const isCurrent = (entry: StoredEntry, rescored: Rescored): boolean => {
   return (
     entry.distance === rescored.distance &&
     entry.simulationVersion === rescored.simulationVersion &&
@@ -37,13 +37,13 @@ function isCurrent(entry: StoredEntry, rescored: Rescored): boolean {
 /** How many times one Entry is read again after a Player writes to it mid-Rescore. */
 const MAX_ATTEMPTS = 5
 
-export function createRescore(store: EntriesStore) {
+export const createRescore = (store: EntriesStore) => {
   /**
    * Brings one Entry onto the pinned physics. A Player who writes to it after
    * it was read (a new Best or a rename) fails the write, so it is read again
    * and flown again; an Entry that has gone meanwhile needs nothing.
    */
-  async function rescoreEntry(read: StoredEntry): Promise<void> {
+  const rescoreEntry = async (read: StoredEntry): Promise<void> => {
     let entry: StoredEntry | undefined = read
     for (let attempt = 0; entry && attempt < MAX_ATTEMPTS; attempt++) {
       const rescored = reflown(entry)
@@ -53,7 +53,7 @@ export function createRescore(store: EntriesStore) {
     if (entry) throw new Error(`Could not rescore the Entry of Player ${entry.playerId}: it kept changing`)
   }
 
-  async function rescoreAll(): Promise<void> {
+  const rescoreAll = async (): Promise<void> => {
     for await (const page of store.allEntries()) {
       for (const entry of page) await rescoreEntry(entry)
     }

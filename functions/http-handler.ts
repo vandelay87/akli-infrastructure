@@ -45,7 +45,7 @@ export type Routes = Record<string, Route>
 
 export const hasGroup = (claims: Claims, group: string): boolean => claims.groups.includes(group)
 
-export function json(statusCode: number, body: unknown, headers: Record<string, string> = {}): HttpResult {
+export const json = (statusCode: number, body: unknown, headers: Record<string, string> = {}): HttpResult => {
   return { statusCode, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }
 }
 
@@ -79,12 +79,12 @@ export type ErrorCode =
   | 'version-mismatch'
   | 'rate-limited'
 
-export function error(statusCode: number, code: ErrorCode, message: string, extra: Record<string, unknown> = {}): HttpResult {
+export const error = (statusCode: number, code: ErrorCode, message: string, extra: Record<string, unknown> = {}): HttpResult => {
   return json(statusCode, { error: code, message, ...extra })
 }
 
 /** A `400 missing-fields` naming each field the body lacks, or undefined when it has them all. */
-export function missingFields(body: Body, fields: string[]): HttpResult | undefined {
+export const missingFields = (body: Body, fields: string[]): HttpResult | undefined => {
   const missing = fields.filter((field) => !body[field])
   if (missing.length === 0) return undefined
   return error(400, 'missing-fields', `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.`, { fields: missing })
@@ -93,7 +93,7 @@ export function missingFields(body: Body, fields: string[]): HttpResult | undefi
 export const isObject = (value: unknown): value is Body => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** The body as a JSON object, `{}` when there is none, or undefined when it is anything else. */
-function parseBody(event: APIGatewayProxyEventV2): Body | undefined {
+const parseBody = (event: APIGatewayProxyEventV2): Body | undefined => {
   if (!event.body) return {}
   try {
     const parsed: unknown = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString() : event.body)
@@ -107,7 +107,7 @@ function parseBody(event: APIGatewayProxyEventV2): Body | undefined {
  * The authorizer's claims, which API Gateway flattens to strings: groups
  * arrive as `"[admin contributor]"`.
  */
-function claimsOf(event: APIGatewayProxyEventV2): Claims | undefined {
+const claimsOf = (event: APIGatewayProxyEventV2): Claims | undefined => {
   const context = event.requestContext as Partial<APIGatewayEventRequestContextV2WithAuthorizer<APIGatewayEventRequestContextJWTAuthorizer>>
   const claims = context.authorizer?.jwt?.claims
   if (typeof claims?.sub !== 'string') return undefined
@@ -122,8 +122,8 @@ function claimsOf(event: APIGatewayProxyEventV2): Claims | undefined {
 
 const invalidRequest = () => error(400, 'invalid-request', 'Request body must be a JSON object.')
 
-export function createHttpHandler(routes: Routes) {
-  return async function handler(event: APIGatewayProxyEventV2): Promise<HttpResult> {
+export const createHttpHandler = (routes: Routes) => {
+  return async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
     const route = Object.hasOwn(routes, event.routeKey) ? routes[event.routeKey] : undefined
     if (!route) return error(404, 'not-found', 'There is no route for this request.')
     if (route.body === 'required' && !event.body) return invalidRequest()

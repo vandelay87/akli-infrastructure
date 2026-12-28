@@ -3,7 +3,7 @@ import type { EntriesStore, SliceStart, StoredEntry } from './paper-plane-entrie
 import { BOARD } from './paper-plane-entries'
 
 /** Furthest first, ties in reverse Player ID order, as a descending query of the by-distance index returns them. */
-function furthestFirst(a: SliceStart, b: SliceStart): number {
+const furthestFirst = (a: SliceStart, b: SliceStart): number => {
   return b.distance - a.distance || (a.playerId < b.playerId ? 1 : a.playerId > b.playerId ? -1 : 0)
 }
 
@@ -19,11 +19,11 @@ export interface InMemoryEntriesConfig {
 }
 
 /** The entries store for tests: Entries in a map, with the same write conditions as DynamoDB. */
-export function createInMemoryEntriesStore({
+export const createInMemoryEntriesStore = ({
   entries: seed = [],
   newEntryId = randomUUID,
   pageSize = 100,
-}: InMemoryEntriesConfig = {}): InMemoryEntriesStore {
+}: InMemoryEntriesConfig = {}): InMemoryEntriesStore => {
   const entries = new Map(seed.map((entry) => [entry.playerId, structuredClone(entry)]))
 
   return {

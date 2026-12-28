@@ -6,7 +6,7 @@ const LIMIT: Limit = { max: 3, windowSeconds: 60 }
 /** 2026-01-01T00:00:00Z, the start of a 60-second window. */
 const WINDOW_START = Date.UTC(2026, 0, 1)
 
-export function describeRateLimiterContract(name: string, setup: RateLimiterSetup): void {
+export const describeRateLimiterContract = (name: string, setup: RateLimiterSetup): void => {
   describe(`${name} rate limiter contract`, () => {
     it('allows requests up to the limit within a window', async () => {
       const limiter = await setup()

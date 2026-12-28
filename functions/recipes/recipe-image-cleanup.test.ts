@@ -11,7 +11,7 @@ const BEFORE = new Date('2026-12-19T11:59:59Z')
 const AT = new Date('2026-12-19T12:00:00Z')
 const AFTER = new Date('2026-12-19T12:00:01Z')
 
-function record(eventName: DynamoDBRecord['eventName'], slug: string | null = 'lamb-ragu'): DynamoDBRecord {
+const record = (eventName: DynamoDBRecord['eventName'], slug: string | null = 'lamb-ragu'): DynamoDBRecord => {
   return {
     eventName,
     dynamodb: {

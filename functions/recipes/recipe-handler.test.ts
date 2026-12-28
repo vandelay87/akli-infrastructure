@@ -15,7 +15,7 @@ const FORBIDDEN = { error: 'forbidden', message: expect.any(String) }
 const INVALID_REQUEST = { error: 'invalid-request', message: expect.any(String) }
 
 // Sample published recipe item as it would appear in DynamoDB
-function publishedRecipeItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+const publishedRecipeItem = (overrides: Record<string, unknown> = {}): Record<string, unknown> => {
   return {
     id: 'recipe-uuid-1',
     slug: 'slow-cooked-lamb-ragu',
@@ -37,7 +37,7 @@ function publishedRecipeItem(overrides: Record<string, unknown> = {}): Record<st
   }
 }
 
-function draftRecipeItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+const draftRecipeItem = (overrides: Record<string, unknown> = {}): Record<string, unknown> => {
   return publishedRecipeItem({ status: 'draft', slug: 'my-draft-recipe', title: 'My Draft Recipe', ...overrides })
 }
 
@@ -63,14 +63,14 @@ describe('PATCH /recipes/{id}', () => {
   const plainRecipe = (overrides: Record<string, unknown> = {}) => publishedRecipeItem({ imageStatus: {}, ...overrides })
   const liveDraft = (overrides: Record<string, unknown> = {}) => draftRecipeItem({ ttl: NOW_SECONDS + 60, imageStatus: {}, ...overrides })
 
-  function setupWith(persistence: RecipePersistence) {
+  const setupWith = (persistence: RecipePersistence) => {
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
-    return async function patch(body: unknown, { claims = ADMIN, id = 'recipe-uuid-1' }: { claims?: ApiEventClaims; id?: string } = {}) {
+    return async (body: unknown, { claims = ADMIN, id = 'recipe-uuid-1' }: { claims?: ApiEventClaims; id?: string } = {}) => {
       return response(await routes(apiEvent({ routeKey: 'PATCH /recipes/{id}', claims, pathParameters: { id }, body })))
     }
   }
 
-  function setup(...rows: RecipeRow[]) {
+  const setup = (...rows: RecipeRow[]) => {
     const persistence = createInMemoryRecipePersistence(rows)
     return { persistence, patch: setupWith(persistence) }
   }
@@ -232,15 +232,15 @@ describe('Recipe read routes', () => {
   const liveDraft = (overrides: Record<string, unknown> = {}) => draftRecipeItem({ ttl: NOW_SECONDS + 60, ...overrides })
   const expiredDraft = (overrides: Record<string, unknown> = {}) => draftRecipeItem({ ttl: NOW_SECONDS - 60, ...overrides })
 
-  function handlerWith(...rows: RecipeRow[]) {
+  const handlerWith = (...rows: RecipeRow[]) => {
     return createRecipeHandler(createRecipeStore({ persistence: createInMemoryRecipePersistence(rows), clock: () => NOW }))
   }
 
-  async function get(
+  const get = async (
     routeHandler: ReturnType<typeof handlerWith>,
     routeKey: string,
     { claims, pathParameters }: { claims?: ApiEventClaims; pathParameters?: Record<string, string> } = {},
-  ) {
+  ) => {
     return response(await routeHandler(apiEvent({ routeKey, claims, pathParameters })))
   }
 
@@ -449,10 +449,10 @@ describe('Recipe lifecycle routes', () => {
     })
   const expiredDraft = () => draftRecipeItem({ ttl: NOW_SECONDS - 60 })
 
-  function setup(...rows: RecipeRow[]) {
+  const setup = (...rows: RecipeRow[]) => {
     const persistence = createInMemoryRecipePersistence(rows)
     const routes = createRecipeHandler(createRecipeStore({ persistence, clock: () => NOW }))
-    async function call(routeKey: string, { claims = ADMIN, id, body }: { claims?: ApiEventClaims; id?: string; body?: unknown } = {}) {
+    const call = async (routeKey: string, { claims = ADMIN, id, body }: { claims?: ApiEventClaims; id?: string; body?: unknown } = {}) => {
       return response(await routes(apiEvent({ routeKey, claims, pathParameters: id ? { id } : undefined, body })))
     }
     return { persistence, call }

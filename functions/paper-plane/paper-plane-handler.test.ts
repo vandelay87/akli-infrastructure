@@ -38,7 +38,7 @@ const PRIVATE_FIELDS = ['playerId', 'design', 'noseFolds', 'elevatorBend', 'wing
 const START = Date.UTC(2026, 0, 1)
 
 /** A stored Entry for player `n`, private fields and all. */
-function storedEntry(n: number, distance: number, overrides: Partial<StoredEntry> = {}): StoredEntry {
+const storedEntry = (n: number, distance: number, overrides: Partial<StoredEntry> = {}): StoredEntry => {
   const suffix = String(n).padStart(12, '0')
   return {
     playerId: `00000000-0000-4000-8000-${suffix}`,
@@ -57,7 +57,7 @@ function storedEntry(n: number, distance: number, overrides: Partial<StoredEntry
 }
 
 /** A handler on the in-memory adapters, trusting only requests that carry the origin secret. */
-function setup(entries: StoredEntry[] = []) {
+const setup = (entries: StoredEntry[] = []) => {
   const store = createInMemoryEntriesStore({ entries, newEntryId: () => ENTRY_ID })
   const isFromCloudFront: OriginCheck = async (headers) => headers?.['x-origin-verify'] === ORIGIN_SECRET
   const clock = { now: START }
@@ -70,11 +70,11 @@ function setup(entries: StoredEntry[] = []) {
   return { handler, store, clock }
 }
 
-function submitEvent(body: unknown): APIGatewayProxyEventV2 {
+const submitEvent = (body: unknown): APIGatewayProxyEventV2 => {
   return apiEvent({ routeKey: 'POST /paper-plane/submissions', body })
 }
 
-function submission(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+const submission = (overrides: Record<string, unknown> = {}): Record<string, unknown> => {
   return {
     playerId: PLAYER_ID,
     displayName: 'Ace Pilot',
@@ -85,11 +85,11 @@ function submission(overrides: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
-function renameEvent(playerId: string, body: unknown, headers: Record<string, string> = {}): APIGatewayProxyEventV2 {
+const renameEvent = (playerId: string, body: unknown, headers: Record<string, string> = {}): APIGatewayProxyEventV2 => {
   return apiEvent({ routeKey: 'PUT /paper-plane/players/{playerId}/name', pathParameters: { playerId }, headers, body })
 }
 
-function bodyOf(result: APIGatewayProxyStructuredResultV2): Record<string, unknown> {
+const bodyOf = (result: APIGatewayProxyStructuredResultV2): Record<string, unknown> => {
   return JSON.parse(result.body as string)
 }
 
@@ -373,7 +373,7 @@ describe('Paper Plane Lambda handler', () => {
   })
 
   describe('GET /paper-plane/players/{playerId}', () => {
-    function entryEvent(playerId: string): APIGatewayProxyEventV2 {
+    const entryEvent = (playerId: string): APIGatewayProxyEventV2 => {
       return apiEvent({ routeKey: 'GET /paper-plane/players/{playerId}', pathParameters: { playerId } })
     }
 
@@ -411,11 +411,11 @@ describe('Paper Plane Lambda handler', () => {
   })
 
   describe('GET /paper-plane/entries', () => {
-    function listEvent(cursor?: string): APIGatewayProxyEventV2 {
+    const listEvent = (cursor?: string): APIGatewayProxyEventV2 => {
       return apiEvent({ routeKey: 'GET /paper-plane/entries', queryStringParameters: cursor === undefined ? undefined : { cursor } })
     }
 
-    async function walk(handler: ReturnType<typeof setup>['handler']): Promise<Record<string, unknown>[]> {
+    const walk = async (handler: ReturnType<typeof setup>['handler']): Promise<Record<string, unknown>[]> => {
       const seen: Record<string, unknown>[] = []
       let cursor: string | undefined
       let pages = 0
@@ -494,7 +494,7 @@ describe('Paper Plane Lambda handler', () => {
   })
 
   describe('GET /paper-plane/entries/{entryId}/replay', () => {
-    function replayEvent(entryId: string): APIGatewayProxyEventV2 {
+    const replayEvent = (entryId: string): APIGatewayProxyEventV2 => {
       return apiEvent({ routeKey: 'GET /paper-plane/entries/{entryId}/replay', pathParameters: { entryId } })
     }
 
@@ -551,12 +551,12 @@ describe('Paper Plane Lambda handler', () => {
     })
 
     /** A submission as CloudFront passes it on, from the viewer at `address` (ip:port). */
-    function submitFrom(address: string, playerId: string): APIGatewayProxyEventV2 {
+    const submitFrom = (address: string, playerId: string): APIGatewayProxyEventV2 => {
       return { ...submitEvent(submission({ playerId })), headers: throughCloudFront(address) }
     }
 
     /** A submission sent straight to the API from `sourceIp`, with whatever headers it chose. */
-    function submitDirect(sourceIp: string, playerId: string, headers: Record<string, string> = {}): APIGatewayProxyEventV2 {
+    const submitDirect = (sourceIp: string, playerId: string, headers: Record<string, string> = {}): APIGatewayProxyEventV2 => {
       const event = submitEvent(submission({ playerId }))
       return {
         ...event,

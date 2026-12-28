@@ -18,7 +18,7 @@ const design = {
 
 const thrown = { angle: 10, power: 60, releaseHeight: 140 }
 
-function entry(playerId: string, overrides: Partial<StoredEntry> = {}): StoredEntry {
+const entry = (playerId: string, overrides: Partial<StoredEntry> = {}): StoredEntry => {
   return {
     playerId,
     entryId: `entry-${playerId}`,
@@ -36,7 +36,7 @@ function entry(playerId: string, overrides: Partial<StoredEntry> = {}): StoredEn
 }
 
 /** Counts the Rescore writes that land, so a run that changes nothing can show it. */
-function countingWrites(store: EntriesStore) {
+const countingWrites = (store: EntriesStore) => {
   const writes: string[] = []
   const counted: EntriesStore = {
     ...store,

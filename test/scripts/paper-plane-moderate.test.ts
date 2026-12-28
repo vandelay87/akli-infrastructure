@@ -18,7 +18,7 @@ const entry = (playerId: string, displayName: string, distance: number): StoredE
   updatedAt: '2026-01-01T00:00:00.000Z',
 })
 
-function setup(...stored: StoredEntry[]) {
+const setup = (...stored: StoredEntry[]) => {
   const entries = createInMemoryEntriesStore({ entries: stored })
   const run = (...args: string[]) => moderate(args, { entries, now: () => NOW })
   return { entries, run }

@@ -23,12 +23,12 @@ type AdminUser = {
   status: AdminUserStatus
 }
 
-function normaliseStatus(cognitoStatus: string | undefined): AdminUserStatus {
+const normaliseStatus = (cognitoStatus: string | undefined): AdminUserStatus => {
   return cognitoStatus === 'CONFIRMED' ? 'confirmed' : 'pending'
 }
 
 /** A route only an admin may call. */
-function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>): AuthRoute {
+const adminOnly = (run: (request: AuthRouteRequest) => Promise<HttpResult>): AuthRoute => {
   return {
     auth: true,
     run: async (request: AuthRouteRequest) =>
@@ -37,7 +37,7 @@ function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>): Aut
 }
 
 /** Cognito's response, or undefined when the user already exists. */
-async function unlessUserExists<T>(request: Promise<T>): Promise<T | undefined> {
+const unlessUserExists = async <T>(request: Promise<T>): Promise<T | undefined> => {
   try {
     return await request
   } catch (failure) {
@@ -46,7 +46,7 @@ async function unlessUserExists<T>(request: Promise<T>): Promise<T | undefined> 
   }
 }
 
-async function listAllUsers(): Promise<UserType[]> {
+const listAllUsers = async (): Promise<UserType[]> => {
   const users: UserType[] = []
   let paginationToken: string | undefined
   do {
@@ -59,7 +59,7 @@ async function listAllUsers(): Promise<UserType[]> {
   return users
 }
 
-async function listAllUsersInGroup(groupName: string): Promise<UserType[]> {
+const listAllUsersInGroup = async (groupName: string): Promise<UserType[]> => {
   const users: UserType[] = []
   let nextToken: string | undefined
   do {

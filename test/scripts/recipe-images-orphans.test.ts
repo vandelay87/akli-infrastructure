@@ -18,7 +18,7 @@ const s3Mock = mockClient(S3Client)
  * returned, so deleting a page while listing skips nothing. Objects are
  * last modified before the run started unless given in `writtenDuringRun`.
  */
-function fakeBucket(keys: string[], writtenDuringRun: string[] = []) {
+const fakeBucket = (keys: string[], writtenDuringRun: string[] = []) => {
   const objects = new Set([...keys, ...writtenDuringRun])
   const lastModified = (key: string) => (writtenDuringRun.includes(key) ? new Date(STARTED_AT.getTime() + 1000) : BEFORE_START)
 
@@ -69,7 +69,7 @@ const recipe = (id: string, slug: string, extra: Partial<RecipeRow> = {}): Recip
   ...extra,
 })
 
-function run(args: string[], rows: RecipeRow[]) {
+const run = (args: string[], rows: RecipeRow[]) => {
   return removeOrphanedImages(args, {
     persistence: createInMemoryRecipePersistence(rows),
     s3: new S3Client({}),

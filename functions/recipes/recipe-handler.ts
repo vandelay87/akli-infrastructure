@@ -12,11 +12,11 @@ const s3Client = new S3Client({})
 
 const IMAGE_BUCKET_NAME = process.env.IMAGE_BUCKET_NAME ?? ''
 
-function recipeBody({ uploadsLapseAt: _uploadsLapseAt, ...recipe }: Recipe): Record<string, unknown> {
+const recipeBody = ({ uploadsLapseAt: _uploadsLapseAt, ...recipe }: Recipe): Record<string, unknown> => {
   return recipe
 }
 
-function lightweightRecipe(recipe: Recipe): Record<string, unknown> {
+const lightweightRecipe = (recipe: Recipe): Record<string, unknown> => {
   return {
     id: recipe.id,
     title: recipe.title,
@@ -30,7 +30,7 @@ function lightweightRecipe(recipe: Recipe): Record<string, unknown> {
   }
 }
 
-function lightweightAdminRecipe(recipe: Recipe): Record<string, unknown> {
+const lightweightAdminRecipe = (recipe: Recipe): Record<string, unknown> => {
   return { ...lightweightRecipe(recipe), status: recipe.status, updatedAt: recipe.updatedAt }
 }
 
@@ -54,21 +54,21 @@ const invalidField = (code: InvalidFieldCode, field: string) => error(400, code,
 const slugTaken = (slug: unknown) => error(409, 'slug-taken', `Slug "${String(slug)}" is already in use.`)
 
 /** A route only an admin may call. */
-function adminOnly(run: (request: AuthRouteRequest) => Promise<HttpResult>): AuthRoute {
+const adminOnly = (run: (request: AuthRouteRequest) => Promise<HttpResult>): AuthRoute => {
   return {
     auth: true,
     run: async (request) => (isAdmin(request.claims) ? run(request) : error(403, 'forbidden', 'Only an admin can do this.')),
   }
 }
 
-function withPathParameter<R extends RouteRequest>(name: string, run: (request: R, value: string) => Promise<HttpResult>) {
+const withPathParameter = <R extends RouteRequest>(name: string, run: (request: R, value: string) => Promise<HttpResult>) => {
   return async (request: R): Promise<HttpResult> => {
     const value = request.event.pathParameters?.[name]
     return value ? run(request, value) : error(400, 'missing-fields', `${name} is required.`, { fields: [name] })
   }
 }
 
-export function createRecipeRoutes(store: RecipeStore): Routes {
+export const createRecipeRoutes = (store: RecipeStore): Routes => {
   const ownerOrAdmin = (run: (request: AuthRouteRequest, id: string) => Promise<HttpResult>): AuthRoute => ({
     auth: true,
     run: withPathParameter('id', async (request: AuthRouteRequest, id) => {

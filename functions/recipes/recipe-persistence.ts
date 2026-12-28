@@ -71,7 +71,7 @@ const isSlugLocked = (row: RecipeRow | undefined, nowSeconds: number): boolean =
 
 const isAtSlug = (row: RecipeRow | undefined, nowSeconds: number, slug: string): boolean => isLiveRow(row, nowSeconds) && row?.slug === slug
 
-export function holds(precondition: Precondition, row: RecipeRow | undefined): boolean {
+export const holds = (precondition: Precondition, row: RecipeRow | undefined): boolean => {
   switch (precondition.kind) {
     case 'absent':
       return row === undefined
@@ -86,7 +86,7 @@ export function holds(precondition: Precondition, row: RecipeRow | undefined): b
   }
 }
 
-export function applyChange(id: string, row: RecipeRow | undefined, change: RecipeChange): RecipeRow {
+export const applyChange = (id: string, row: RecipeRow | undefined, change: RecipeChange): RecipeRow => {
   const { set, remove = [], forgetImages = [], startUpload, markProcessed } = change
   const next: Record<string, unknown> = { ...row, ...set, id }
   for (const attribute of remove) delete next[attribute]
@@ -108,11 +108,11 @@ export function applyChange(id: string, row: RecipeRow | undefined, change: Reci
   return next
 }
 
-export function commitFailure(precondition: Precondition, row: RecipeRow | undefined): CommitFailure {
+export const commitFailure = (precondition: Precondition, row: RecipeRow | undefined): CommitFailure => {
   return precondition.kind === 'slug_unlocked' && isSlugLocked(row, precondition.nowSeconds) ? 'slug_locked' : 'precondition_failed'
 }
 
-export function tagsOf(tags: unknown): string[] {
+export const tagsOf = (tags: unknown): string[] => {
   if (tags instanceof Set) return Array.from(tags) as string[]
   if (Array.isArray(tags)) return tags as string[]
   if (tags && typeof tags === 'object' && 'wrapperName' in tags && 'values' in tags) {
@@ -121,7 +121,7 @@ export function tagsOf(tags: unknown): string[] {
   return []
 }
 
-export function recipeFromRow(row: RecipeRow): Recipe {
+export const recipeFromRow = (row: RecipeRow): Recipe => {
   const { imageStatus, uploadsInProgress, ...rest } = row
   const processed = numberMapOf(imageStatus)
   const lapseTimes = Object.values(numberMapOf(uploadsInProgress))

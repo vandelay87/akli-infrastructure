@@ -17,11 +17,11 @@ export interface OriginCheckConfig {
   secretArn: string
 }
 
-export function createOriginCheck({ client, secretArn }: OriginCheckConfig): OriginCheck {
+export const createOriginCheck = ({ client, secretArn }: OriginCheckConfig): OriginCheck => {
   let cached: { secret: Promise<string>; expiresAt: number } | undefined
 
   /** The secret, read at most once per `CACHE_MS`. A failed read is not kept. */
-  function readSecret(nowMs: number): Promise<string> {
+  const readSecret = (nowMs: number): Promise<string> => {
     if (!cached || nowMs >= cached.expiresAt) {
       const secret = client
         .send(new GetSecretValueCommand({ SecretId: secretArn }))
@@ -43,7 +43,7 @@ export function createOriginCheck({ client, secretArn }: OriginCheckConfig): Ori
    * cannot be read, nothing is trusted, so requests are still served, limited
    * by their connecting address.
    */
-  return async function isFromCloudFront(headers, nowMs) {
+  return async (headers, nowMs) => {
     const sent = headers?.['x-origin-verify']
     if (!sent) return false
     let secret: string

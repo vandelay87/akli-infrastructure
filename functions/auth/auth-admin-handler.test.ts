@@ -26,7 +26,7 @@ const createUser = (body: unknown = { email: 'new@example.com', role: 'contribut
 const deleteUser = (claims: ApiEventClaims = ADMIN) =>
   apiEvent({ routeKey: 'DELETE /auth/users/{userId}', claims, pathParameters: { userId: 'target-user-id' } })
 
-function usernameExists(): Error {
+const usernameExists = (): Error => {
   const failure = new Error('An account with the given email already exists.')
   failure.name = 'UsernameExistsException'
   return failure

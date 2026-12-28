@@ -48,7 +48,7 @@ const isBlocked = (name: string): boolean => {
   )
 }
 
-export function checkDisplayName(input: unknown): NameCheck {
+export const checkDisplayName = (input: unknown): NameCheck => {
   if (typeof input !== 'string' || input.trim() === '') {
     return { valid: false, reason: 'missing', message: 'Choose a display name.' }
   }

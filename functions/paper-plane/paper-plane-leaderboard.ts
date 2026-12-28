@@ -11,12 +11,12 @@ const PAGE_SIZE = 10
 /** Entry IDs are `crypto.randomUUID()` values minted by the store. */
 const ENTRY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export function isEntryId(value: unknown): value is string {
+export const isEntryId = (value: unknown): value is string => {
   return typeof value === 'string' && ENTRY_ID.test(value)
 }
 
 /** The fields any reader may see. The raw design and throw stay on the server. */
-export function publicFields({ displayName, distance, silhouette }: Pick<LeaderboardRow, 'displayName' | 'distance' | 'silhouette'>) {
+export const publicFields = ({ displayName, distance, silhouette }: Pick<LeaderboardRow, 'displayName' | 'distance' | 'silhouette'>) => {
   return { displayName, distance, silhouette }
 }
 
@@ -33,11 +33,11 @@ interface Cursor {
   e: string
 }
 
-function encodeCursor(cursor: Cursor): string {
+const encodeCursor = (cursor: Cursor): string => {
   return Buffer.from(JSON.stringify(cursor)).toString('base64url')
 }
 
-function decodeCursor(raw: string): Cursor | undefined {
+const decodeCursor = (raw: string): Cursor | undefined => {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString())
     if (typeof parsed !== 'object' || parsed === null) return undefined
@@ -50,7 +50,7 @@ function decodeCursor(raw: string): Cursor | undefined {
 }
 
 /** Where the page a cursor names starts, or undefined when it is malformed or its entry has gone. */
-async function sliceStartOf(entries: EntriesStore, raw: string): Promise<SliceStart | undefined> {
+const sliceStartOf = async (entries: EntriesStore, raw: string): Promise<SliceStart | undefined> => {
   const cursor = decodeCursor(raw)
   if (!cursor) return undefined
   const playerId = await entries.playerIdOfEntry(cursor.e)
@@ -64,7 +64,7 @@ async function sliceStartOf(entries: EntriesStore, raw: string): Promise<SliceSt
  * counted; every later distance starts within this page and follows from
  * where it sits.
  */
-async function ranksOf(entries: EntriesStore, rows: LeaderboardRow[]): Promise<number[]> {
+const ranksOf = async (entries: EntriesStore, rows: LeaderboardRow[]): Promise<number[]> => {
   const ranks: number[] = []
   let anchor: { index: number; rank: number } | undefined
   for (const [index, row] of rows.entries()) {
@@ -87,7 +87,7 @@ async function ranksOf(entries: EntriesStore, rows: LeaderboardRow[]): Promise<n
  * one. Returns undefined for a cursor that is malformed or whose entry has
  * gone, so the reader can start again from the top.
  */
-export async function leaderboardPage(entries: EntriesStore, cursor?: string): Promise<LeaderboardPage | undefined> {
+export const leaderboardPage = async (entries: EntriesStore, cursor?: string): Promise<LeaderboardPage | undefined> => {
   let after: SliceStart | undefined
   if (cursor !== undefined) {
     after = await sliceStartOf(entries, cursor)

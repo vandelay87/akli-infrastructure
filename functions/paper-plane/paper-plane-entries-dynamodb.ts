@@ -42,7 +42,7 @@ export interface DynamoEntriesConfig {
   pageSize?: number
 }
 
-async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
+const unlessConditionFails = async (write: Promise<unknown>): Promise<boolean> => {
   try {
     await write
     return true
@@ -52,12 +52,12 @@ async function unlessConditionFails(write: Promise<unknown>): Promise<boolean> {
   }
 }
 
-export function createDynamoEntriesStore({ client, tableName, newEntryId = randomUUID, pageSize }: DynamoEntriesConfig): EntriesStore {
+export const createDynamoEntriesStore = ({ client, tableName, newEntryId = randomUUID, pageSize }: DynamoEntriesConfig): EntriesStore => {
   /**
    * The by-distance index cannot project Entry IDs without being rebuilt, so
    * they come from the table. A Player whose Entry has gone is left out.
    */
-  async function entryIdsOf(playerIds: string[]): Promise<Map<string, string>> {
+  const entryIdsOf = async (playerIds: string[]): Promise<Map<string, string>> => {
     const ids = new Map<string, string>()
     let keys = playerIds.map((playerId) => ({ playerId }))
     while (keys.length > 0) {

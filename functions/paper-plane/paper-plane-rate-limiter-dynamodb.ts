@@ -19,7 +19,7 @@ export interface DynamoRateLimiterConfig {
 }
 
 /** Each key's count for a window is its own item, which DynamoDB's TTL clears once the window is past. */
-export function createDynamoRateLimiter({ client, tableName }: DynamoRateLimiterConfig): RateLimiter {
+export const createDynamoRateLimiter = ({ client, tableName }: DynamoRateLimiterConfig): RateLimiter => {
   return {
     async take(key, limit, nowMs) {
       const window = windowOf(limit, nowMs)

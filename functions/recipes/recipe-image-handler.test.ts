@@ -14,7 +14,7 @@ const STEP_ID_A = '9d904a59-e83f-43b8-9f40-fbdb3008974c'
 const STEP_ID_B = 'b51ad2e3-2c3e-4b6e-9d3a-1f8e8b2a7c11'
 const STEP_ID_NOT_IN_RECIPE = 'cccccccc-cccc-4ccc-bccc-cccccccccccc'
 
-function recipeRow(overrides: Record<string, unknown> = {}): RecipeRow {
+const recipeRow = (overrides: Record<string, unknown> = {}): RecipeRow => {
   return {
     id: RECIPE_ID,
     slug: RECIPE_SLUG,
@@ -28,7 +28,7 @@ function recipeRow(overrides: Record<string, unknown> = {}): RecipeRow {
   }
 }
 
-function setup(...rows: RecipeRow[]) {
+const setup = (...rows: RecipeRow[]) => {
   const store = createRecipeStore({ persistence: createInMemoryRecipePersistence(rows), clock: () => NOW })
   return { store, handler: createRecipeImageHandler(store) }
 }
@@ -39,7 +39,7 @@ const uploadRequest = (body: unknown) => apiEvent({ routeKey: ROUTE, body, claim
 
 const expectedUrl = (key: string) => `memory://${key}?expiresIn=${UPLOAD_URL_SECONDS}`
 
-async function requestUpload(handler: ReturnType<typeof createRecipeImageHandler>, body: unknown) {
+const requestUpload = async (handler: ReturnType<typeof createRecipeImageHandler>, body: unknown) => {
   const result = await handler(uploadRequest(body))
   return { statusCode: result.statusCode, body: JSON.parse(result.body as string) as Record<string, unknown> }
 }

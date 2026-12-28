@@ -16,7 +16,7 @@ const stepId = 'a0000000-0000-4000-8000-000000000001'
 const live = { kind: 'live', nowSeconds: NOW_SECONDS } as const
 const expiredDraft = { kind: 'expired_draft', nowSeconds: NOW_SECONDS } as const
 
-function row(id: string, overrides: Record<string, unknown> = {}): RecipeRow {
+const row = (id: string, overrides: Record<string, unknown> = {}): RecipeRow => {
   return {
     id,
     slug: `slug-${id}`,
@@ -34,7 +34,7 @@ const manyRows = (count: number, overrides: Record<string, unknown> = {}): Recip
 
 const ids = (recipes: ReadonlyArray<{ id: string }>): string[] => recipes.map((recipe) => recipe.id)
 
-export function describeRecipePersistenceContract(name: string, setup: PersistenceSetup): void {
+export const describeRecipePersistenceContract = (name: string, setup: PersistenceSetup): void => {
   describe(`${name} recipe persistence contract`, () => {
     it('gets a recipe by id, with its tags as an array', async () => {
       const persistence = await setup([row('1', { tags: ['Italian', 'Slow Cook'] })])
