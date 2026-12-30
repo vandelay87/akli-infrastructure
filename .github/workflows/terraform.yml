@@ -74,6 +74,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Check format
+        run: pnpm check:format
+
       - name: Read Terraform version
         id: tf-version
         run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"

@@ -154,7 +154,7 @@ describe('image resizer', () => {
     }
     const resize = createImageResizer({ store: flaky, s3: new S3Client({}), bucketName: BUCKET })
 
-    await expect(resize(makeS3Event(COVER_UPLOAD))).rejects.toThrow()
+    await expect(resize(makeS3Event(COVER_UPLOAD))).rejects.toThrow('throttled')
     await resize(makeS3Event(COVER_UPLOAD))
 
     expect(await processedAtOf(store)).toEqual({ cover: NOW.getTime(), step: undefined })

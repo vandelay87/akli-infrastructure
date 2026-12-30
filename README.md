@@ -79,7 +79,10 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 | `pnpm build` | Bundle each function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64; `sharp`'s linux-arm64 binary goes in the resizer's zip) |
 | `pnpm test` | Run the Jest tests (handlers, the build, scripts, and each contract suite against its in-memory adapter). Needs no Docker |
 | `pnpm test:contract` | Run the contract suites (recipe persistence, Paper Plane entries store and rate limiter) against their DynamoDB adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
-| `pnpm lint` | Run ESLint |
+| `pnpm lint` | Lint with Oxlint, failing on warnings |
+| `pnpm lint:fix` | Lint with Oxlint and apply its fixes |
+| `pnpm format` | Format with Oxfmt, sorting imports (Terraform is left to `terraform fmt`) |
+| `pnpm check:format` | Check formatting with Oxfmt |
 | `pnpm typecheck` | Type-check the TypeScript |
 | `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
 | `pnpm recipe-images:orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images") |
@@ -97,7 +100,7 @@ Terraform checks, from the repo root:
 
 One workflow, [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml):
 
-- **Pull requests to `main`:** `pnpm typecheck`, `build`, `test`, `test:contract` (against a DynamoDB Local service container) and `lint`, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` and `trivy config`. Then a `terraform/prod` plan through the `akli-infrastructure-plan` role (read-only), posted as one PR comment that is updated on each push. Dependabot PRs get every check but no plan, since they can't assume roles.
+- **Pull requests to `main`:** `pnpm typecheck`, `build`, `test`, `test:contract` (against a DynamoDB Local service container), `lint` and `check:format`, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` and `trivy config`. Then a `terraform/prod` plan through the `akli-infrastructure-plan` role (read-only), posted as one PR comment that is updated on each push. Dependabot PRs get every check but no plan, since they can't assume roles.
 - **Push to `main`:** build, test, then `terraform plan -out` and `terraform apply` of that plan on `terraform/prod` through the `akli-infrastructure-apply` role. There is no approval step.
 - **Manual:** `workflow_dispatch` from `main` runs the same apply.
 
