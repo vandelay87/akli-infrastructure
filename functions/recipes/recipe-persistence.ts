@@ -172,9 +172,14 @@ const withProcessedAt = (
 ): RecipeImageRef | null | undefined =>
   image && processedAt !== undefined ? { ...image, processedAt } : image;
 
+export const rowId = (row: RecipeRow): string => {
+  if (typeof row.id !== "string") throw new Error("A recipe row has no id");
+  return row.id;
+};
+
 export const recipeFromRow = (row: RecipeRow): Recipe => {
   const {
-    id,
+    id: _id,
     slug,
     status,
     authorId,
@@ -186,12 +191,11 @@ export const recipeFromRow = (row: RecipeRow): Recipe => {
     uploadsInProgress,
     ...rest
   } = row;
-  if (typeof id !== "string") throw new Error("A recipe row has no id");
   const processed = numberMapOf(imageStatus);
   const lapseTimes = Object.values(numberMapOf(uploadsInProgress));
-  const slugOf = typeof slug === "string" ? slug : undefined;
+  const knownSlug = typeof slug === "string" ? slug : undefined;
   const processedAtOf = (imageAt: (slug: string) => RecipeImage): number | undefined =>
-    slugOf === undefined ? undefined : processed[processedKey(imageAt(slugOf))];
+    knownSlug === undefined ? undefined : processed[processedKey(imageAt(knownSlug))];
 
   const stepOf = ({ stepId, image, ...step }: Record<string, unknown>): RecipeStep => {
     if (typeof stepId !== "string")
@@ -206,8 +210,8 @@ export const recipeFromRow = (row: RecipeRow): Recipe => {
 
   return {
     ...rest,
-    id,
-    ...(slugOf === undefined ? {} : { slug: slugOf }),
+    id: rowId(row),
+    ...(knownSlug === undefined ? {} : { slug: knownSlug }),
     ...(status === "draft" || status === "published" ? { status } : {}),
     ...(typeof authorId === "string" ? { authorId } : {}),
     ...(typeof ttl === "number" ? { ttl } : {}),

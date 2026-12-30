@@ -4,6 +4,7 @@ import {
   commitFailure,
   holds,
   recipeFromRow,
+  rowId,
   tagsOf,
   type RecipePersistence,
   type RecipeRow,
@@ -16,11 +17,6 @@ const createdAtOf = (row: RecipeRow): string =>
 const newestFirst = (a: RecipeRow, b: RecipeRow): number =>
   createdAtOf(b).localeCompare(createdAtOf(a));
 
-const idOf = (row: RecipeRow): string => {
-  if (typeof row.id !== "string") throw new Error("A recipe row has no id");
-  return row.id;
-};
-
 export interface InMemoryRecipePersistence extends RecipePersistence {
   readonly rows: ReadonlyMap<string, RecipeRow>;
   readonly deletedImages: readonly RecipeImage[];
@@ -29,7 +25,7 @@ export interface InMemoryRecipePersistence extends RecipePersistence {
 export const createInMemoryRecipePersistence = (
   seed: readonly RecipeRow[] = [],
 ): InMemoryRecipePersistence => {
-  const rows = new Map<string, RecipeRow>(seed.map((row) => [idOf(row), row]));
+  const rows = new Map<string, RecipeRow>(seed.map((row) => [rowId(row), row]));
   const deletedImages: RecipeImage[] = [];
 
   const where = (match: (row: RecipeRow) => boolean): RecipeRow[] =>

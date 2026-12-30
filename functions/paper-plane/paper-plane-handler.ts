@@ -54,10 +54,7 @@ const invalidDesign = (reasons: unknown[]) =>
 
 const numberOrNaN = (value: unknown): number => (typeof value === "number" ? value : Number.NaN);
 
-/**
- * Only the fields a design has, so nothing else the client sent is stored. A
- * field of the wrong type becomes one `validateDesign` rejects.
- */
+/** Only the fields a design has, so nothing else the client sent is stored. */
 const toDesign = (sent: Body): Design => ({
   wing: Array.isArray(sent.wing)
     ? sent.wing.map((point: unknown) => ({
