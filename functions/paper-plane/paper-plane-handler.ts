@@ -1,4 +1,4 @@
-import type { Design, Throw } from '@akli-dev/paper-plane'
+import type { Design, Throw } from "@akli-dev/paper-plane";
 import {
   CALM_CONDITIONS,
   deriveSilhouette,
@@ -6,67 +6,79 @@ import {
   SIMULATION_VERSION,
   simulateFlight,
   validateDesign,
-} from '@akli-dev/paper-plane'
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
-import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager'
-import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
-import type { APIGatewayProxyEventV2 } from 'aws-lambda'
-import type { Body, HttpResult, Routes } from '../http-handler'
-import { createHttpHandler, error, isObject, json } from '../http-handler'
-import type { EntriesStore, NewBest } from './paper-plane-entries'
-import { createDynamoEntriesStore } from './paper-plane-entries-dynamodb'
-import { isEntryId, leaderboardPage, publicFields } from './paper-plane-leaderboard'
-import { checkDisplayName } from './paper-plane-names'
-import type { OriginCheck } from './paper-plane-origin'
-import { createOriginCheck } from './paper-plane-origin'
-import type { Limit, RateLimiter } from './paper-plane-rate-limiter'
-import { createDynamoRateLimiter } from './paper-plane-rate-limiter-dynamodb'
-import { createRescore } from './paper-plane-rescore'
+} from "@akli-dev/paper-plane";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import type { APIGatewayProxyEventV2 } from "aws-lambda";
+
+import type { Body, HttpResult, Routes } from "../http-handler";
+import { createHttpHandler, error, isObject, json } from "../http-handler";
+import type { EntriesStore, NewBest } from "./paper-plane-entries";
+import { createDynamoEntriesStore } from "./paper-plane-entries-dynamodb";
+import { isEntryId, leaderboardPage, publicFields } from "./paper-plane-leaderboard";
+import { checkDisplayName } from "./paper-plane-names";
+import type { OriginCheck } from "./paper-plane-origin";
+import { createOriginCheck } from "./paper-plane-origin";
+import type { Limit, RateLimiter } from "./paper-plane-rate-limiter";
+import { createDynamoRateLimiter } from "./paper-plane-rate-limiter-dynamodb";
+import { createRescore } from "./paper-plane-rescore";
 
 /** Player IDs are `crypto.randomUUID()` values minted by the browser. */
-const PLAYER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PLAYER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const invalidName = ({ reason, message }: { reason: string; message: string }) => error(400, 'invalid-name', message, { reason })
-const invalidPlayer = () => error(400, 'invalid-player', 'Player ID must be a UUID.')
-const noEntry = () => error(404, 'no-entry', 'This player has no leaderboard entry yet.')
-const unknownEntry = () => error(404, 'no-entry', 'There is no leaderboard entry with this ID.')
-const invalidCursor = () => error(400, 'invalid-cursor', 'Start the leaderboard from the top again.')
+const invalidName = ({ reason, message }: { reason: string; message: string }) =>
+  error(400, "invalid-name", message, { reason });
+const invalidPlayer = () => error(400, "invalid-player", "Player ID must be a UUID.");
+const noEntry = () => error(404, "no-entry", "This player has no leaderboard entry yet.");
+const unknownEntry = () => error(404, "no-entry", "There is no leaderboard entry with this ID.");
+const invalidCursor = () =>
+  error(400, "invalid-cursor", "Start the leaderboard from the top again.");
 
 /** Writes (submit and rename) one player may make per minute. */
-const PLAYER_LIMIT: Limit = { max: 20, windowSeconds: 60 }
+const PLAYER_LIMIT: Limit = { max: 20, windowSeconds: 60 };
 /** Writes one IP address may make per minute, looser for players sharing a network. */
-const IP_LIMIT: Limit = { max: 60, windowSeconds: 60 }
+const IP_LIMIT: Limit = { max: 60, windowSeconds: 60 };
 
 const rateLimited = (retryAfterSeconds: number): HttpResult => {
-  const response = error(429, 'rate-limited', 'Too many requests. Wait a minute and try again.')
-  return { ...response, headers: { ...response.headers, 'Retry-After': String(retryAfterSeconds) } }
-}
+  const response = error(429, "rate-limited", "Too many requests. Wait a minute and try again.");
+  return {
+    ...response,
+    headers: { ...response.headers, "Retry-After": String(retryAfterSeconds) },
+  };
+};
 
-const invalidDesign = (reasons: unknown[]) => error(400, 'invalid-design', 'This plane cannot be flown.', { reasons })
+const invalidDesign = (reasons: unknown[]) =>
+  error(400, "invalid-design", "This plane cannot be flown.", { reasons });
 
 const isPlayerId = (value: unknown): value is string => {
-  return typeof value === 'string' && PLAYER_ID.test(value)
-}
+  return typeof value === "string" && PLAYER_ID.test(value);
+};
 
 /**
  * A throw on the grid the game produces (0.5° angles, whole-percent power,
  * whole-centimetre release height), keeping only a throw's fields.
  */
 const asThrow = (value: unknown): Throw | undefined => {
-  if (!isValidThrow(value)) return undefined
-  const { angle, power, releaseHeight } = value
-  return { angle, power, releaseHeight }
-}
+  if (!isValidThrow(value)) return undefined;
+  const { angle, power, releaseHeight } = value;
+  return { angle, power, releaseHeight };
+};
 
 export interface PaperPlaneHandlerDeps {
-  entries: EntriesStore
-  limiter: RateLimiter
-  isFromCloudFront: OriginCheck
-  clock: () => Date
+  entries: EntriesStore;
+  limiter: RateLimiter;
+  isFromCloudFront: OriginCheck;
+  clock: () => Date;
 }
 
-export const createPaperPlaneRoutes = ({ entries, limiter, isFromCloudFront, clock }: PaperPlaneHandlerDeps): Routes => {
-  const { rescoreEntry } = createRescore(entries)
+export const createPaperPlaneRoutes = ({
+  entries,
+  limiter,
+  isFromCloudFront,
+  clock,
+}: PaperPlaneHandlerDeps): Routes => {
+  const { rescoreEntry } = createRescore(entries);
 
   /**
    * The viewer's IP address. Through api.akli.dev, CloudFront connects to the
@@ -76,56 +88,67 @@ export const createPaperPlaneRoutes = ({ entries, limiter, isFromCloudFront, clo
    * request is limited by its connecting address.
    */
   const clientIp = async (event: APIGatewayProxyEventV2): Promise<string> => {
-    const viewer = event.headers?.['cloudfront-viewer-address']
-    if (!viewer || !(await isFromCloudFront(event.headers, clock().getTime()))) return event.requestContext.http.sourceIp
-    return viewer.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')
-  }
+    const viewer = event.headers?.["cloudfront-viewer-address"];
+    if (!viewer || !(await isFromCloudFront(event.headers, clock().getTime())))
+      return event.requestContext.http.sourceIp;
+    return viewer.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");
+  };
 
   /** Counts a write against `key`, or returns the 429 to send if it is over `limit`. */
   const limit = async (key: string, max: Limit): Promise<HttpResult | undefined> => {
-    const allowance = await limiter.take(key, max, clock().getTime())
-    return allowance.allowed ? undefined : rateLimited(allowance.retryAfterSeconds)
-  }
+    const allowance = await limiter.take(key, max, clock().getTime());
+    return allowance.allowed ? undefined : rateLimited(allowance.retryAfterSeconds);
+  };
 
-  const limitIp = async (event: APIGatewayProxyEventV2) => limit(`ip#${await clientIp(event)}`, IP_LIMIT)
-  const limitPlayer = (playerId: string) => limit(`player#${playerId}`, PLAYER_LIMIT)
+  const limitIp = async (event: APIGatewayProxyEventV2) =>
+    limit(`ip#${await clientIp(event)}`, IP_LIMIT);
+  const limitPlayer = (playerId: string) => limit(`player#${playerId}`, PLAYER_LIMIT);
 
   const submit = async (event: APIGatewayProxyEventV2, body: Body): Promise<HttpResult> => {
-    const ipLimited = await limitIp(event)
-    if (ipLimited) return ipLimited
+    const ipLimited = await limitIp(event);
+    if (ipLimited) return ipLimited;
 
     if (body.simulationVersion !== SIMULATION_VERSION) {
-      return error(409, 'version-mismatch', 'Paper Plane has been updated. Please reload to keep playing.')
+      return error(
+        409,
+        "version-mismatch",
+        "Paper Plane has been updated. Please reload to keep playing.",
+      );
     }
 
-    if (!isPlayerId(body.playerId)) return invalidPlayer()
-    const playerId = body.playerId
+    if (!isPlayerId(body.playerId)) return invalidPlayer();
+    const playerId = body.playerId;
 
-    const playerLimited = await limitPlayer(playerId)
-    if (playerLimited) return playerLimited
+    const playerLimited = await limitPlayer(playerId);
+    if (playerLimited) return playerLimited;
 
-    if (!isObject(body.design)) return invalidDesign([])
-    const validation = validateDesign(body.design as Design)
-    if (!validation.valid) return invalidDesign(validation.reasons)
+    if (!isObject(body.design)) return invalidDesign([]);
+    const validation = validateDesign(body.design as Design);
+    if (!validation.valid) return invalidDesign(validation.reasons);
     // Keep only the fields a design has, so nothing else the client sent is stored.
-    const { wing, noseFolds, elevatorBend, wingtipFold } = body.design as Design
-    const design: Design = { wing: wing.map(({ x, y }) => ({ x, y })), noseFolds, elevatorBend, wingtipFold }
+    const { wing, noseFolds, elevatorBend, wingtipFold } = body.design as Design;
+    const design: Design = {
+      wing: wing.map(({ x, y }) => ({ x, y })),
+      noseFolds,
+      elevatorBend,
+      wingtipFold,
+    };
 
-    const thrown = asThrow(body.throw)
+    const thrown = asThrow(body.throw);
     if (!thrown) {
       return error(
         400,
-        'invalid-throw',
-        'Throws need an angle from -30° to 60° in 0.5° steps, a power from 0 to 100 in 1% steps ' +
-          'and a release height from 50 to 220 cm in whole centimetres.',
-      )
+        "invalid-throw",
+        "Throws need an angle from -30° to 60° in 0.5° steps, a power from 0 to 100 in 1% steps " +
+          "and a release height from 50 to 220 cm in whole centimetres.",
+      );
     }
 
-    const name = checkDisplayName(body.displayName)
-    if (!name.valid) return invalidName(name)
+    const name = checkDisplayName(body.displayName);
+    if (!name.valid) return invalidName(name);
 
     // The distance is always the server's own: anything the client claims is ignored.
-    const { distance } = simulateFlight(design, thrown, CALM_CONDITIONS)
+    const { distance } = simulateFlight(design, thrown, CALM_CONDITIONS);
 
     const best: NewBest = {
       playerId,
@@ -136,61 +159,63 @@ export const createPaperPlaneRoutes = ({ entries, limiter, isFromCloudFront, clo
       silhouette: deriveSilhouette(design),
       simulationVersion: SIMULATION_VERSION,
       now: clock().toISOString(),
-    }
-    let newBest = await entries.putIfBest(best)
+    };
+    let newBest = await entries.putIfBest(best);
 
     // Mid-deploy, before the rescore reaches it, the stored best may still
     // carry a distance from older physics. Judge against today's distance.
     if (!newBest) {
-      const stored = await entries.getEntry(playerId)
+      const stored = await entries.getEntry(playerId);
       if (stored && stored.simulationVersion < SIMULATION_VERSION) {
-        await rescoreEntry(stored)
-        newBest = await entries.putIfBest(best)
+        await rescoreEntry(stored);
+        newBest = await entries.putIfBest(best);
       }
     }
 
-    const bestDistance = newBest ? distance : (await entries.getEntry(playerId))?.distance ?? distance
-    const rank = await entries.rankOf(bestDistance)
+    const bestDistance = newBest
+      ? distance
+      : ((await entries.getEntry(playerId))?.distance ?? distance);
+    const rank = await entries.rankOf(bestDistance);
 
-    return json(200, { distance, newBest, rank })
-  }
+    return json(200, { distance, newBest, rank });
+  };
 
   const rename = async (event: APIGatewayProxyEventV2, body: Body): Promise<HttpResult> => {
-    const ipLimited = await limitIp(event)
-    if (ipLimited) return ipLimited
+    const ipLimited = await limitIp(event);
+    if (ipLimited) return ipLimited;
 
-    const playerId = event.pathParameters?.playerId
-    if (!isPlayerId(playerId)) return invalidPlayer()
+    const playerId = event.pathParameters?.playerId;
+    if (!isPlayerId(playerId)) return invalidPlayer();
 
-    const playerLimited = await limitPlayer(playerId)
-    if (playerLimited) return playerLimited
+    const playerLimited = await limitPlayer(playerId);
+    if (playerLimited) return playerLimited;
 
-    const name = checkDisplayName(body.displayName)
-    if (!name.valid) return invalidName(name)
+    const name = checkDisplayName(body.displayName);
+    if (!name.valid) return invalidName(name);
 
-    const renamed = await entries.rename(playerId, name.name, clock().toISOString())
-    if (!renamed) return noEntry()
-    return json(200, { displayName: name.name })
-  }
+    const renamed = await entries.rename(playerId, name.name, clock().toISOString());
+    if (!renamed) return noEntry();
+    return json(200, { displayName: name.name });
+  };
 
   const playerEntry = async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
-    const playerId = event.pathParameters?.playerId
-    if (!isPlayerId(playerId)) return invalidPlayer()
+    const playerId = event.pathParameters?.playerId;
+    if (!isPlayerId(playerId)) return invalidPlayer();
 
-    const entry = await entries.getEntry(playerId)
-    if (!entry) return noEntry()
+    const entry = await entries.getEntry(playerId);
+    if (!entry) return noEntry();
 
     return json(200, {
       entryId: entry.entryId,
       rank: await entries.rankOf(entry.distance),
       ...publicFields(entry),
-    })
-  }
+    });
+  };
 
   const list = async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
-    const page = await leaderboardPage(entries, event.queryStringParameters?.cursor)
-    return page ? json(200, page) : invalidCursor()
-  }
+    const page = await leaderboardPage(entries, event.queryStringParameters?.cursor);
+    return page ? json(200, page) : invalidCursor();
+  };
 
   /**
    * Flies the entry's stored design and throw again. The simulation is
@@ -198,45 +223,52 @@ export const createPaperPlaneRoutes = ({ entries, limiter, isFromCloudFront, clo
    * version, so this is the flight that earned the distance.
    */
   const replay = async (event: APIGatewayProxyEventV2): Promise<HttpResult> => {
-    const entryId = event.pathParameters?.entryId
-    if (!isEntryId(entryId)) return unknownEntry()
+    const entryId = event.pathParameters?.entryId;
+    if (!isEntryId(entryId)) return unknownEntry();
 
-    const playerId = await entries.playerIdOfEntry(entryId)
-    const entry = playerId === undefined ? undefined : await entries.getEntry(playerId)
-    if (!entry) return unknownEntry()
+    const playerId = await entries.playerIdOfEntry(entryId);
+    const entry = playerId === undefined ? undefined : await entries.getEntry(playerId);
+    if (!entry) return unknownEntry();
 
-    const { path } = simulateFlight(entry.design, entry.throw, CALM_CONDITIONS)
+    const { path } = simulateFlight(entry.design, entry.throw, CALM_CONDITIONS);
 
-    return json(200, { entryId, ...publicFields(entry), flightPath: path })
-  }
+    return json(200, { entryId, ...publicFields(entry), flightPath: path });
+  };
 
   return {
-    'POST /paper-plane/submissions': { body: 'required', run: ({ event, body }) => submit(event, body) },
-    'PUT /paper-plane/players/{playerId}/name': { body: 'required', run: ({ event, body }) => rename(event, body) },
-    'GET /paper-plane/players/{playerId}': { run: ({ event }) => playerEntry(event) },
-    'GET /paper-plane/entries': { run: ({ event }) => list(event) },
-    'GET /paper-plane/entries/{entryId}/replay': { run: ({ event }) => replay(event) },
-  }
-}
+    "POST /paper-plane/submissions": {
+      body: "required",
+      run: ({ event, body }) => submit(event, body),
+    },
+    "PUT /paper-plane/players/{playerId}/name": {
+      body: "required",
+      run: ({ event, body }) => rename(event, body),
+    },
+    "GET /paper-plane/players/{playerId}": { run: ({ event }) => playerEntry(event) },
+    "GET /paper-plane/entries": { run: ({ event }) => list(event) },
+    "GET /paper-plane/entries/{entryId}/replay": { run: ({ event }) => replay(event) },
+  };
+};
 
-export const createPaperPlaneHandler = (deps: PaperPlaneHandlerDeps) => createHttpHandler(createPaperPlaneRoutes(deps))
+export const createPaperPlaneHandler = (deps: PaperPlaneHandlerDeps) =>
+  createHttpHandler(createPaperPlaneRoutes(deps));
 
-const dynamo = new DynamoDBClient({})
+const dynamo = new DynamoDBClient({});
 
 export const routes = createPaperPlaneRoutes({
   entries: createDynamoEntriesStore({
     client: DynamoDBDocumentClient.from(dynamo),
-    tableName: process.env.TABLE_NAME ?? '',
+    tableName: process.env.TABLE_NAME ?? "",
   }),
   limiter: createDynamoRateLimiter({
     client: dynamo,
-    tableName: process.env.RATE_LIMIT_TABLE_NAME ?? '',
+    tableName: process.env.RATE_LIMIT_TABLE_NAME ?? "",
   }),
   isFromCloudFront: createOriginCheck({
     client: new SecretsManagerClient({}),
-    secretArn: process.env.ORIGIN_SECRET_ARN ?? '',
+    secretArn: process.env.ORIGIN_SECRET_ARN ?? "",
   }),
   clock: () => new Date(),
-})
+});
 
-export const handler = createHttpHandler(routes)
+export const handler = createHttpHandler(routes);

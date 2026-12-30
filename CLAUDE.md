@@ -10,6 +10,7 @@ Before implementing any new feature, check `docs/specs/` for a relevant spec and
 
 - Terraform (version pinned in `.terraform-version` and `required_version`), AWS provider 6.x (pinned in each `versions.tf`), a committed `.terraform.lock.hcl` in each root and module
 - Lambda handlers in TypeScript, bundled with esbuild, tested with Jest
+- Oxlint (`oxlint.config.ts`, extending the `base` and `jest` layers of `@akli-dev/oxlint-config`, so shared rule changes go in that package) + Oxfmt (`.oxfmtrc.json`, defaults plus `sortImports`; Terraform stays with `terraform fmt`). Scripts: `lint` (fails on warnings), `lint:fix`, `format`, `check:format`, `typecheck`. CI gates on `lint`, `check:format` and `typecheck` at zero errors and zero warnings
 - Package manager: pnpm (do not use npm or yarn)
 
 ## Layout
@@ -37,7 +38,7 @@ Before implementing any new feature, check `docs/specs/` for a relevant spec and
 ## Deployment
 
 - `.github/workflows/terraform.yml` is the only workflow
-- PRs: pnpm typecheck, build, test, test:contract (against DynamoDB Local) and lint, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` (`.tflint.hcl`) and `trivy config`, then a `terraform/prod` plan through the plan role, posted as one PR comment updated on each push. Dependabot PRs skip the plan
+- PRs: pnpm typecheck, build, test, test:contract (against DynamoDB Local), lint and check:format, then `terraform fmt -check`, `validate` and `test` over every root and module, `tflint` (`.tflint.hcl`) and `trivy config`, then a `terraform/prod` plan through the plan role, posted as one PR comment updated on each push. Dependabot PRs skip the plan
 - Push to `main` (or `workflow_dispatch` from `main`): build, test, plan to a file and apply it through the apply role, with no approval step
 - The app repos (`personal-website`, `pokedex`, `sand-box`, `akli-ui`, `paper-plane`) deploy through their Deploy Roles (`personal-website-deploy`, `pokedex-deploy`, `sandbox-deploy`, `storybook-deploy`, `paper-plane-deploy`), each trusting only its own repo on `main` and reaching only its own bucket and distribution. The `sub` claims for akli-ui and paper-plane are ID-embedded; never change them
 - Bumping the `@akli-dev/paper-plane` pin in `package.json` rescores the leaderboard on the next apply (README, "Paper Plane releases")
