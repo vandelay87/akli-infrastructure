@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import {
   uploadKey,
   processedKey,
@@ -19,11 +21,14 @@ const step = stepImageOf("beans-on-toast", STEP_ID);
 
 describe("recipe images", () => {
   it("names a cover image and a step image by slug and Slot", () => {
-    expect(cover).toEqual<RecipeImage>({ slug: "beans-on-toast", slot: { kind: "cover" } });
-    expect(step).toEqual<RecipeImage>({
+    expect(cover).toEqual({
+      slug: "beans-on-toast",
+      slot: { kind: "cover" },
+    } satisfies RecipeImage);
+    expect(step).toEqual({
       slug: "beans-on-toast",
       slot: { kind: "step", stepId: STEP_ID },
-    });
+    } satisfies RecipeImage);
   });
 });
 

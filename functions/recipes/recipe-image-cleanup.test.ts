@@ -4,6 +4,7 @@ import {
   S3Client,
   type _Object,
 } from "@aws-sdk/client-s3";
+import { beforeEach, describe, expect, it } from "@jest/globals";
 import type { DynamoDBRecord, DynamoDBStreamEvent } from "aws-lambda";
 import { mockClient } from "aws-sdk-client-mock";
 

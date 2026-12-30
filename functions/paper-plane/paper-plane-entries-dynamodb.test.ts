@@ -7,6 +7,7 @@ import {
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { afterAll, beforeEach, describe, expect, it } from "@jest/globals";
 import { mockClient } from "aws-sdk-client-mock";
 
 import { byName, terraformTable } from "../terraform-table";
@@ -34,7 +35,9 @@ describe("ENTRIES_TABLE_SCHEMA", () => {
 describe("DynamoDB entries store", () => {
   const ddbMock = mockClient(DynamoDBDocumentClient);
 
-  beforeEach(() => ddbMock.reset());
+  beforeEach(() => {
+    ddbMock.reset();
+  });
   afterAll(() => ddbMock.restore());
 
   const store = () =>

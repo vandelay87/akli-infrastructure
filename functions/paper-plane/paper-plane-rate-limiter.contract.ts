@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import type { Limit, RateLimiter } from "./paper-plane-rate-limiter";
 
 export type RateLimiterSetup = () => Promise<RateLimiter>;

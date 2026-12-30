@@ -4,6 +4,7 @@ import {
   SIMULATION_VERSION,
   simulateFlight,
 } from "@akli-dev/paper-plane";
+import { describe, expect, it } from "@jest/globals";
 
 import type { EntriesStore, StoredEntry } from "./paper-plane-entries";
 import { createInMemoryEntriesStore } from "./paper-plane-entries-memory";

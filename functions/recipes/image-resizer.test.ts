@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+
 import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
@@ -5,6 +7,8 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { sdkStreamMixin } from "@smithy/util-stream";
 import type { S3Event } from "aws-lambda";
 import { mockClient } from "aws-sdk-client-mock";
 
@@ -18,7 +22,7 @@ const s3Mock = mockClient(S3Client);
 const mockSharp = {
   resize: jest.fn().mockReturnThis(),
   webp: jest.fn().mockReturnThis(),
-  toBuffer: jest.fn().mockResolvedValue(Buffer.from("mock-image")),
+  toBuffer: jest.fn<() => Promise<Buffer>>().mockResolvedValue(Buffer.from("mock-image")),
 };
 jest.mock("sharp", () => jest.fn(() => mockSharp));
 
@@ -28,7 +32,30 @@ const STEP_ID = "9d904a59-e83f-43b8-9f40-fbdb3008974c";
 const COVER_UPLOAD = "uploads/recipes/abc/cover";
 
 const makeS3Event = (key: string, bucket = BUCKET): S3Event => {
-  return { Records: [{ s3: { bucket: { name: bucket }, object: { key } } }] } as unknown as S3Event;
+  return {
+    Records: [
+      {
+        eventVersion: "2.1",
+        eventSource: "aws:s3",
+        awsRegion: "eu-west-2",
+        eventTime: NOW.toISOString(),
+        eventName: "ObjectCreated:Put",
+        userIdentity: { principalId: "test" },
+        requestParameters: { sourceIPAddress: "127.0.0.1" },
+        responseElements: { "x-amz-request-id": "test", "x-amz-id-2": "test" },
+        s3: {
+          s3SchemaVersion: "1.0",
+          configurationId: "test",
+          bucket: {
+            name: bucket,
+            ownerIdentity: { principalId: "test" },
+            arn: `arn:aws:s3:::${bucket}`,
+          },
+          object: { key, size: 3, eTag: "test", sequencer: "0" },
+        },
+      },
+    ],
+  };
 };
 
 const recipeRow = (overrides: Record<string, unknown> = {}): RecipeRow => {
@@ -54,14 +81,14 @@ const setup = (...rows: RecipeRow[]) => {
 const putKeys = () =>
   s3Mock
     .commandCalls(PutObjectCommand)
-    .map((call) => call.args[0].input.Key)
+    .flatMap((call) => call.args[0].input.Key ?? [])
     .sort();
 const deletedSources = () =>
   s3Mock.commandCalls(DeleteObjectCommand).map((call) => call.args[0].input);
 const deletedVariants = () =>
   s3Mock.commandCalls(DeleteObjectsCommand).flatMap((call) => {
     expect(call.args[0].input.Bucket).toBe(BUCKET);
-    return call.args[0].input.Delete?.Objects?.map((object) => object.Key) ?? [];
+    return call.args[0].input.Delete?.Objects?.flatMap((object) => object.Key ?? []) ?? [];
   });
 
 const processedAtOf = async (store: RecipeStore) => {
@@ -77,11 +104,9 @@ describe("image resizer", () => {
   beforeEach(() => {
     s3Mock.reset();
     jest.clearAllMocks();
-    s3Mock.on(GetObjectCommand).resolves({
-      Body: {
-        transformToByteArray: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
-      } as never,
-    });
+    s3Mock.on(GetObjectCommand).callsFake(() => ({
+      Body: sdkStreamMixin(Readable.from([new Uint8Array([1, 2, 3])])),
+    }));
     s3Mock.on(PutObjectCommand).resolves({});
     s3Mock.on(DeleteObjectCommand).resolves({});
     s3Mock.on(DeleteObjectsCommand).resolves({});

@@ -1,6 +1,8 @@
+import { describe, expect, it } from "@jest/globals";
 import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 
-import { apiEvent, type ApiEventClaims } from "../api-event";
+import { apiEvent, type ApiEventClaims, jsonBody } from "../api-event";
+import { isObject } from "../guards";
 import { createRecipeHandler } from "./recipe-handler";
 import type { RecipePersistence, RecipeRow } from "./recipe-persistence";
 import { createInMemoryRecipePersistence } from "./recipe-persistence-memory";
@@ -21,9 +23,22 @@ const ADMIN: ApiEventClaims = {
 
 const response = (result: APIGatewayProxyStructuredResultV2) => ({
   statusCode: result.statusCode,
-  body: JSON.parse(result.body as string),
-  raw: result.body as string,
+  body: jsonBody(result),
+  raw: result.body ?? "",
 });
+
+/** The value at `path` inside a parsed body, or undefined when the path isn't there. */
+const at = (value: unknown, ...path: (string | number)[]): unknown =>
+  path.reduce<unknown>((current, key) => {
+    if (Array.isArray(current) && typeof key === "number") return current[key];
+    return isObject(current) && typeof key === "string" ? current[key] : undefined;
+  }, value);
+
+const textAt = (value: unknown, ...path: (string | number)[]): string => {
+  const text = at(value, ...path);
+  if (typeof text !== "string") throw new Error(`No string at ${path.join(".")}`);
+  return text;
+};
 
 const RECIPE_NOT_FOUND = { error: "recipe-not-found", message: expect.any(String) };
 const FORBIDDEN = { error: "forbidden", message: expect.any(String) };
@@ -186,8 +201,8 @@ describe("PATCH /recipes/{id}", () => {
       recipeWithImages({ uploadsInProgress: { [coverKey]: NOW_SECONDS + 60 } }),
     ).patch({ title: "Changed" });
 
-    expect(body.coverImage).toEqual({ alt: "A bowl of lamb ragu", processedAt: 100 });
-    expect(body.steps[0].image).toEqual({ alt: "seared lamb", processedAt: 200 });
+    expect(at(body, "coverImage")).toEqual({ alt: "A bowl of lamb ragu", processedAt: 100 });
+    expect(at(body, "steps", 0, "image")).toEqual({ alt: "seared lamb", processedAt: 200 });
     expect(raw).not.toContain("imageStatus");
     expect(raw).not.toMatch(/upload/i);
   });
@@ -286,7 +301,7 @@ describe("PATCH /recipes/{id}", () => {
     it("returns 409 slug-locked when the precondition fails at commit", async () => {
       const persistence = createInMemoryRecipePersistence([recipeWithImages()]);
       const stale = createInMemoryRecipePersistence([plainRecipe()]);
-      const patch = setupWith({ ...persistence, getById: stale.getById });
+      const patch = setupWith({ ...persistence, getById: (id: string) => stale.getById(id) });
 
       expect(await patch({ slug: "lamb-shoulder-ragu" })).toEqual(
         expect.objectContaining({ statusCode: 409, body: SLUG_LOCKED }),
@@ -297,7 +312,7 @@ describe("PATCH /recipes/{id}", () => {
     it("returns 409 conflict when the slug changed underneath", async () => {
       const persistence = createInMemoryRecipePersistence([plainRecipe({ slug: "lamb-stew" })]);
       const stale = createInMemoryRecipePersistence([plainRecipe()]);
-      const patch = setupWith({ ...persistence, getById: stale.getById });
+      const patch = setupWith({ ...persistence, getById: (id: string) => stale.getById(id) });
 
       expect(await patch({ slug: "lamb-shoulder-ragu" })).toEqual(
         expect.objectContaining({
@@ -458,13 +473,16 @@ describe("Recipe read routes", () => {
       const { statusCode, body } = await get(routes, "GET /me/recipes", { claims: CONTRIBUTOR });
 
       expect(statusCode).toBe(200);
-      expect(body.map((recipe: { id: string }) => recipe.id)).toEqual(["newer", "older"]);
-      expect(body[1]).toEqual(
+      expect(body).toEqual([
+        expect.objectContaining({ id: "newer" }),
+        expect.objectContaining({ id: "older" }),
+      ]);
+      expect(at(body, 1)).toEqual(
         expect.objectContaining({ intro: "A rich, hearty ragu.", tags: ["Italian", "Slow Cook"] }),
       );
-      expect(body[1]).not.toHaveProperty("imageStatus");
-      expect(body[1]).not.toHaveProperty("uploadsLapseAt");
-      expect(body[1]).not.toHaveProperty("uploadsInProgress");
+      expect(at(body, 1)).not.toHaveProperty("imageStatus");
+      expect(at(body, 1)).not.toHaveProperty("uploadsLapseAt");
+      expect(at(body, 1)).not.toHaveProperty("uploadsInProgress");
     });
   });
 
@@ -485,8 +503,8 @@ describe("Recipe read routes", () => {
       const { statusCode, body } = await get(routes, "GET /recipes/admin", { claims: ADMIN });
 
       expect(statusCode).toBe(200);
-      expect(body.map((recipe: { id: string }) => recipe.id)).toEqual(["recipe-uuid-1", "draft-1"]);
-      expect(body[0]).toEqual({
+      expect(body).toEqual([expect.anything(), expect.objectContaining({ id: "draft-1" })]);
+      expect(at(body, 0)).toEqual({
         id: "recipe-uuid-1",
         title: "Slow-Cooked Lamb Ragu",
         slug: "slow-cooked-lamb-ragu",
@@ -621,7 +639,7 @@ describe("Recipe lifecycle routes", () => {
 
       expect(statusCode).toBe(201);
       expect(body).toEqual({ id: expect.any(String), slug: "beans-on-toast" });
-      expect(await persistence.getById(body.id)).toEqual(
+      expect(await persistence.getById(textAt(body, "id"))).toEqual(
         expect.objectContaining({
           status: "draft",
           ttl: FRESH_EXPIRY,
@@ -635,7 +653,7 @@ describe("Recipe lifecycle routes", () => {
     it("generates a draft-<id> slug when none is given", async () => {
       const { body } = await setup().call("POST /recipes/drafts", { body: {} });
 
-      expect(body.slug).toBe(`draft-${body.id.slice(0, 8)}`);
+      expect(at(body, "slug")).toBe(`draft-${textAt(body, "id").slice(0, 8)}`);
     });
 
     it("credits the Draft to the caller's email when the claims carry no name", async () => {
@@ -646,7 +664,7 @@ describe("Recipe lifecycle routes", () => {
         body: {},
       });
 
-      expect(await persistence.getById(body.id)).toEqual(
+      expect(await persistence.getById(textAt(body, "id"))).toEqual(
         expect.objectContaining({ authorName: "admin@example.com" }),
       );
     });
@@ -731,7 +749,7 @@ describe("Recipe lifecycle routes", () => {
       });
 
       expect(statusCode).toBe(200);
-      expect(body.status).toBe("published");
+      expect(at(body, "status")).toBe("published");
     });
   });
 
@@ -760,7 +778,7 @@ describe("Recipe lifecycle routes", () => {
       });
 
       expect(statusCode).toBe(200);
-      expect(body.ttl).toBe(NOW_SECONDS + 60);
+      expect(at(body, "ttl")).toBe(NOW_SECONDS + 60);
     });
   });
 

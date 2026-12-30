@@ -1,4 +1,6 @@
-import { apiEvent, type ApiEventClaims } from "../api-event";
+import { describe, expect, it } from "@jest/globals";
+
+import { apiEvent, type ApiEventClaims, jsonBody } from "../api-event";
 import { createRecipeImageHandler } from "./recipe-image-handler";
 import type { RecipeRow } from "./recipe-persistence";
 import { createInMemoryRecipePersistence } from "./recipe-persistence-memory";
@@ -54,7 +56,7 @@ const requestUpload = async (
   const result = await handler(uploadRequest(body));
   return {
     statusCode: result.statusCode,
-    body: JSON.parse(result.body as string) as Record<string, unknown>,
+    body: jsonBody(result),
   };
 };
 
@@ -159,7 +161,7 @@ describe("POST /recipes/images/upload-url", () => {
   it("returns 409 conflict when the slug changes while the upload is being recorded", async () => {
     const store: RecipeStore = {
       ...setup().store,
-      startImageUpload: async () => ({ outcome: "conflict" }),
+      startImageUpload: () => Promise.resolve({ outcome: "conflict" }),
     };
 
     expect(
@@ -245,7 +247,7 @@ describe("Unknown route", () => {
 
     const result = await handler(apiEvent({ routeKey: "GET /unknown" }));
 
-    expect({ statusCode: result.statusCode, body: JSON.parse(result.body as string) }).toEqual({
+    expect({ statusCode: result.statusCode, body: jsonBody(result) }).toEqual({
       statusCode: 404,
       body: { error: "not-found", message: expect.any(String) },
     });

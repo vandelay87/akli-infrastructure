@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import { coverImageOf, stepImageOf } from "./recipe-image";
 import type { RecipeRow } from "./recipe-persistence";
 import { createInMemoryRecipePersistence } from "./recipe-persistence-memory";
@@ -231,9 +233,10 @@ describe("Recipe store lifecycle", () => {
       const persistence = createInMemoryRecipePersistence([draft({ id: "refreshed" })]);
       const staleLookup = {
         ...persistence,
-        findBySlug: async () => [
-          { id: "refreshed", tags: [], status: "draft" as const, ttl: NOW_SECONDS - 1 },
-        ],
+        findBySlug: () =>
+          Promise.resolve([
+            { id: "refreshed", tags: [], status: "draft" as const, ttl: NOW_SECONDS - 1 },
+          ]),
       };
       const store = createRecipeStore({ persistence: staleLookup, clock: () => NOW });
 
@@ -609,7 +612,7 @@ describe("Recipe store edits", () => {
         const persistence = createInMemoryRecipePersistence([atCommit]);
         const stale = createInMemoryRecipePersistence([before]);
         return createRecipeStore({
-          persistence: { ...persistence, getById: stale.getById },
+          persistence: { ...persistence, getById: (id: string) => stale.getById(id) },
           clock: () => NOW,
         });
       };
@@ -711,7 +714,7 @@ describe("Recipe store edits", () => {
         withImages({ steps: [{ stepId: stepA, text: "Sear." }] }),
       ]);
       const store = createRecipeStore({
-        persistence: { ...persistence, getById: stale.getById },
+        persistence: { ...persistence, getById: (id: string) => stale.getById(id) },
         clock: () => NOW,
       });
 
@@ -817,7 +820,7 @@ describe("Recipe store image uploads", () => {
       const persistence = createInMemoryRecipePersistence([draft({ slug: "lamb-stew" })]);
       const stale = createInMemoryRecipePersistence([draft()]);
       const store = createRecipeStore({
-        persistence: { ...persistence, getById: stale.getById },
+        persistence: { ...persistence, getById: (id: string) => stale.getById(id) },
         clock: () => NOW,
       });
 

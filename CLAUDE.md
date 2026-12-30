@@ -9,8 +9,8 @@ Before implementing any new feature, check `docs/specs/` for a relevant spec and
 ## Stack
 
 - Terraform (version pinned in `.terraform-version` and `required_version`), AWS provider 6.x (pinned in each `versions.tf`), a committed `.terraform.lock.hcl` in each root and module
-- Lambda handlers in TypeScript, bundled with esbuild, tested with Jest
-- Oxlint (`oxlint.config.ts`, extending the `base` and `jest` layers of `@akli-dev/oxlint-config`, so shared rule changes go in that package) + Oxfmt (`.oxfmtrc.json`, defaults plus `sortImports`; Terraform stays with `terraform fmt`). Scripts: `lint` (fails on warnings), `lint:fix`, `format`, `check:format`, `typecheck`. CI gates on `lint`, `check:format` and `typecheck` at zero errors and zero warnings
+- Lambda handlers in TypeScript, bundled with esbuild, tested with Jest. Tests import Jest's globals from `@jest/globals`, which types its matchers
+- Oxlint (`oxlint.config.ts`, extending the `base`, `typeAware` and `jest` layers of `@akli-dev/oxlint-config`, so shared rule changes go in that package; `oxlint-tsgolint` runs the type-aware rules) + Oxfmt (`.oxfmtrc.json`, defaults plus `sortImports`; Terraform stays with `terraform fmt`). Scripts: `lint` (fails on warnings), `lint:fix`, `format`, `check:format`, `typecheck`. CI gates on `lint`, `check:format` and `typecheck` at zero errors and zero warnings
 - Package manager: pnpm (do not use npm or yarn)
 
 ## Layout

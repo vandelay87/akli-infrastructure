@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import { coverImageOf, stepImageOf } from "./recipe-image";
 import type { Precondition, RecipePersistence, RecipeRow } from "./recipe-persistence";
 
@@ -522,9 +524,7 @@ export const describeRecipePersistenceContract = (name: string, setup: Persisten
         const persistence = await setup([seeded]);
 
         expect(await persistence.deleteRow("1", precondition)).toBe(deleted);
-        expect(await persistence.getById("1")).toEqual(
-          deleted ? undefined : expect.objectContaining({ id: "1" }),
-        );
+        expect((await persistence.getById("1"))?.id).toBe(deleted ? undefined : "1");
       });
 
       it.each<[string, Precondition]>([

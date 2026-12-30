@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import type { StoredEntry } from "../../functions/paper-plane/paper-plane-entries";
 import { createInMemoryEntriesStore } from "../../functions/paper-plane/paper-plane-entries-memory";
 import { moderate } from "../../scripts/paper-plane-moderate";
