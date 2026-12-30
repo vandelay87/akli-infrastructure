@@ -106,6 +106,7 @@ A test states a Leaderboard rule or an HTTP behaviour someone would notice ("a s
   - `allEntries` returns every Entry across more than one page.
 
   A second suite does the same for the rate limiter: counts up to the limit, refuses after it with the right retry-after, and starts again in a new window. Both run in memory under `pnpm test` and against DynamoDB Local under `pnpm test:contract`, as the recipe persistence contract does. CI already runs `pnpm test:contract` against a DynamoDB Local service container.
+
 - **Schema check:** each DynamoDB adapter's contract test builds its table from a schema constant the adapter exports. A unit test checks those constants against the tables and indexes in `paper_plane.tf`, as the recipe persistence adapter does.
 - **Handler:** tests cover routing, request checks, rate limits, origin trust and the mapping from store results to HTTP. They run against the in-memory entries adapter, the in-memory rate limiter and a stubbed origin check. They replace the hand-written table and counter fakes.
 - **Rescore:** tests run against the in-memory entries adapter. To simulate a Player's change landing mid-Rescore, a test wraps the adapter so the Player writes just before a Rescore write.
@@ -131,11 +132,11 @@ Prior art: the recipe persistence contract suite and its in-memory and DynamoDB 
 
 Planning issue: [#362](https://github.com/vandelay87/akli-infrastructure/issues/362).
 
-| # | Ticket                                                                                                                                   | Blocked by                         |
-| - | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| 1 | [Paper Plane Entry backfill script](https://github.com/vandelay87/akli-infrastructure/issues/364)                                        | Nothing                            |
-| 2 | [Entries store seam, starting with Rescore](https://github.com/vandelay87/akli-infrastructure/issues/365)                                | Nothing                            |
-| 3 | [Paper Plane rate limiter seam](https://github.com/vandelay87/akli-infrastructure/issues/366)                                            | Nothing                            |
-| 4 | [Handler and Leaderboard through the injected store and limiter](https://github.com/vandelay87/akli-infrastructure/issues/367)           | 2, 3                               |
-| 5 | [Moderation through the entries store](https://github.com/vandelay87/akli-infrastructure/issues/368)                                     | 2                                  |
-| 6 | [Remove the old-Entry fixes, the old store module and the backfill script](https://github.com/vandelay87/akli-infrastructure/issues/369) | 1 (after its production run), 4, 5 |
+| #   | Ticket                                                                                                                                   | Blocked by                         |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| 1   | [Paper Plane Entry backfill script](https://github.com/vandelay87/akli-infrastructure/issues/364)                                        | Nothing                            |
+| 2   | [Entries store seam, starting with Rescore](https://github.com/vandelay87/akli-infrastructure/issues/365)                                | Nothing                            |
+| 3   | [Paper Plane rate limiter seam](https://github.com/vandelay87/akli-infrastructure/issues/366)                                            | Nothing                            |
+| 4   | [Handler and Leaderboard through the injected store and limiter](https://github.com/vandelay87/akli-infrastructure/issues/367)           | 2, 3                               |
+| 5   | [Moderation through the entries store](https://github.com/vandelay87/akli-infrastructure/issues/368)                                     | 2                                  |
+| 6   | [Remove the old-Entry fixes, the old store module and the backfill script](https://github.com/vandelay87/akli-infrastructure/issues/369) | 1 (after its production run), 4, 5 |

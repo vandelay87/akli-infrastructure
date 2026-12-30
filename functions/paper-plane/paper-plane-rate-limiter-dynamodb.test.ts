@@ -1,18 +1,19 @@
-import { join } from 'node:path'
-import { terraformTable } from '../terraform-table'
-import { RATE_LIMITS_TABLE_SCHEMA } from './paper-plane-rate-limiter-dynamodb'
+import { join } from "node:path";
 
-const PAPER_PLANE_TF = join(__dirname, '../../terraform/prod/paper_plane.tf')
+import { terraformTable } from "../terraform-table";
+import { RATE_LIMITS_TABLE_SCHEMA } from "./paper-plane-rate-limiter-dynamodb";
 
-describe('RATE_LIMITS_TABLE_SCHEMA', () => {
+const PAPER_PLANE_TF = join(__dirname, "../../terraform/prod/paper_plane.tf");
+
+describe("RATE_LIMITS_TABLE_SCHEMA", () => {
   it("matches the rate limits table's key, attributes and expiry in Terraform", () => {
-    const terraform = terraformTable(PAPER_PLANE_TF, 'paper_plane_rate_limits')
+    const terraform = terraformTable(PAPER_PLANE_TF, "paper_plane_rate_limits");
 
     expect(RATE_LIMITS_TABLE_SCHEMA).toEqual({
       hashKey: terraform.hashKey,
       attributes: terraform.attributes,
       ttlAttribute: terraform.ttlAttribute,
-    })
-    expect(terraform.indexes).toEqual([])
-  })
-})
+    });
+    expect(terraform.indexes).toEqual([]);
+  });
+});

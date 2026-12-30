@@ -1,10 +1,10 @@
 allowBuilds:
-  '@parcel/watcher': false
+  "@parcel/watcher": false
   esbuild: true
   sharp: true
   unrs-resolver: true
 minimumReleaseAgeExclude:
-  - '@akli-dev/*'
+  - "@akli-dev/*"
 # Install sharp's linux-arm64 binary alongside the host's, so the image
 # resizer zip can ship it (Lambda runs on arm64) without a Docker build.
 supportedArchitectures:

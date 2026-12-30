@@ -57,31 +57,31 @@ A test reads the `routes` blocks in `terraform/prod/*.tf` and checks that each h
 
 Every error body is `{ error, message }`, plus the extra fields listed. The table lists every code the handlers send after this change.
 
-| Status | Code | Sent by | Extra fields | Replaces |
-| - | - | - | - | - |
-| 400 | `invalid-request` | module | | `JSON.parse` throwing into a 500; paper-plane's `invalid-request` |
-| 401 | `unauthenticated` | module, auth change-password | | `Unauthorised`, `Authorization header is required` |
-| 404 | `not-found` | module | | `Not found`; pokedex's unknown-route `Pokemon not found` |
-| 500 | `internal` | module | | `Internal server error`, auth's `Unexpected response` |
-| 400 | `missing-fields` | auth, auth-admin, recipes, recipe images | `fields: string[]` | `email and password are required` and the other "x is required" messages |
-| 401 | `invalid-credentials` | auth | | `Invalid credentials` |
-| 403 | `forbidden` | auth-admin, recipes | | `Forbidden` |
-| 409 | `user-exists` | auth-admin | | Cognito's `UsernameExistsException` falling through to 500 |
-| 400 | `invalid-slug` | recipes | `field` | `invalid_slug` |
-| 400 | `invalid-field` | recipes, recipe images | `field` | `invalid_field`; recipe images accepting any `imageType` as a step and any `recipeId` |
-| 400 | `invalid-step-id` | recipes, recipe images | `field` on PATCH | `invalid_stepId` |
-| 400 | `duplicate-step-id` | recipes | `field` | `duplicate_stepId` |
-| 400 | `incomplete-recipe` | recipes publish | `fields` (the current `errors` object) | `{ errors }` |
-| 404 | `recipe-not-found` | recipes, recipe images | | `Recipe not found` |
-| 404 | `step-not-found` | recipe images | | `step_not_found` |
-| 409 | `slug-taken` | recipes | | `slug_taken` |
-| 409 | `slug-locked` | recipes | | `slug_locked` |
-| 409 | `conflict` | recipes, recipe images | | `conflict` |
-| 404 | `pokemon-not-found` | pokedex | | `Pokemon not found` for a missing or non-numeric ID |
-| 400 | `invalid-name`, `invalid-player`, `invalid-design`, `invalid-throw`, `invalid-cursor` | paper-plane | as today | unchanged |
-| 404 | `no-entry` | paper-plane | | unchanged |
-| 409 | `version-mismatch` | paper-plane | | unchanged |
-| 429 | `rate-limited` | paper-plane | `Retry-After` header | unchanged |
+| Status | Code                                                                                  | Sent by                                  | Extra fields                           | Replaces                                                                              |
+| ------ | ------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------- |
+| 400    | `invalid-request`                                                                     | module                                   |                                        | `JSON.parse` throwing into a 500; paper-plane's `invalid-request`                     |
+| 401    | `unauthenticated`                                                                     | module, auth change-password             |                                        | `Unauthorised`, `Authorization header is required`                                    |
+| 404    | `not-found`                                                                           | module                                   |                                        | `Not found`; pokedex's unknown-route `Pokemon not found`                              |
+| 500    | `internal`                                                                            | module                                   |                                        | `Internal server error`, auth's `Unexpected response`                                 |
+| 400    | `missing-fields`                                                                      | auth, auth-admin, recipes, recipe images | `fields: string[]`                     | `email and password are required` and the other "x is required" messages              |
+| 401    | `invalid-credentials`                                                                 | auth                                     |                                        | `Invalid credentials`                                                                 |
+| 403    | `forbidden`                                                                           | auth-admin, recipes                      |                                        | `Forbidden`                                                                           |
+| 409    | `user-exists`                                                                         | auth-admin                               |                                        | Cognito's `UsernameExistsException` falling through to 500                            |
+| 400    | `invalid-slug`                                                                        | recipes                                  | `field`                                | `invalid_slug`                                                                        |
+| 400    | `invalid-field`                                                                       | recipes, recipe images                   | `field`                                | `invalid_field`; recipe images accepting any `imageType` as a step and any `recipeId` |
+| 400    | `invalid-step-id`                                                                     | recipes, recipe images                   | `field` on PATCH                       | `invalid_stepId`                                                                      |
+| 400    | `duplicate-step-id`                                                                   | recipes                                  | `field`                                | `duplicate_stepId`                                                                    |
+| 400    | `incomplete-recipe`                                                                   | recipes publish                          | `fields` (the current `errors` object) | `{ errors }`                                                                          |
+| 404    | `recipe-not-found`                                                                    | recipes, recipe images                   |                                        | `Recipe not found`                                                                    |
+| 404    | `step-not-found`                                                                      | recipe images                            |                                        | `step_not_found`                                                                      |
+| 409    | `slug-taken`                                                                          | recipes                                  |                                        | `slug_taken`                                                                          |
+| 409    | `slug-locked`                                                                         | recipes                                  |                                        | `slug_locked`                                                                         |
+| 409    | `conflict`                                                                            | recipes, recipe images                   |                                        | `conflict`                                                                            |
+| 404    | `pokemon-not-found`                                                                   | pokedex                                  |                                        | `Pokemon not found` for a missing or non-numeric ID                                   |
+| 400    | `invalid-name`, `invalid-player`, `invalid-design`, `invalid-throw`, `invalid-cursor` | paper-plane                              | as today                               | unchanged                                                                             |
+| 404    | `no-entry`                                                                            | paper-plane                              |                                        | unchanged                                                                             |
+| 409    | `version-mismatch`                                                                    | paper-plane                              |                                        | unchanged                                                                             |
+| 429    | `rate-limited`                                                                        | paper-plane                              | `Retry-After` header                   | unchanged                                                                             |
 
 - **The recipe store's invalid-field codes become kebab-case** (`invalid-field`, `invalid-slug`, `invalid-step-id`, `duplicate-step-id`), so the handler passes them through, with no mapping table.
 - **Messages are full sentences**, written when each handler migrates. The existing paper-plane and recipe messages stay.
@@ -129,11 +129,11 @@ Prior art: `functions/terraform-table.ts` and the persistence tests that use it 
 
 Planning issue: [#379](https://github.com/vandelay87/akli-infrastructure/issues/379).
 
-| # | Ticket                                                                                                               | Blocked by |
-| - | -------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 1 | [HTTP handler module, proven on paper-plane](https://github.com/vandelay87/akli-infrastructure/issues/380)           | Nothing    |
-| 2 | [Auth handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/381)         | 1          |
-| 3 | [Auth admin handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/382)   | 1          |
-| 4 | [Recipe handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/383)       | 1          |
-| 5 | [Recipe image handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/384) | 1          |
-| 6 | [Pokedex handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/385)      | 1          |
+| #   | Ticket                                                                                                               | Blocked by |
+| --- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 1   | [HTTP handler module, proven on paper-plane](https://github.com/vandelay87/akli-infrastructure/issues/380)           | Nothing    |
+| 2   | [Auth handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/381)         | 1          |
+| 3   | [Auth admin handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/382)   | 1          |
+| 4   | [Recipe handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/383)       | 1          |
+| 5   | [Recipe image handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/384) | 1          |
+| 6   | [Pokedex handler through the HTTP handler module](https://github.com/vandelay87/akli-infrastructure/issues/385)      | 1          |

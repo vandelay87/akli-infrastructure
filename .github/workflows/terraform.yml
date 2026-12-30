@@ -28,8 +28,8 @@ jobs:
       id-token: write # OIDC for the plan role
       pull-requests: write # the plan comment
     env:
-      TF_IN_AUTOMATION: 'true'
-      TF_INPUT: 'false'
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
       # Dependabot can't assume roles (it gets no OIDC token or Actions
       # secrets), so its PRs stop after the offline checks. Keyed on the PR's
       # author, so a human re-run or push on a Dependabot PR doesn't plan either.
@@ -50,9 +50,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version-file: '.nvmrc'
-          cache: 'pnpm'
-          cache-dependency-path: '**/pnpm-lock.yaml'
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+          cache-dependency-path: "**/pnpm-lock.yaml"
 
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
@@ -205,8 +205,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
-      TF_IN_AUTOMATION: 'true'
-      TF_INPUT: 'false'
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -218,9 +218,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version-file: '.nvmrc'
-          cache: 'pnpm'
-          cache-dependency-path: '**/pnpm-lock.yaml'
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+          cache-dependency-path: "**/pnpm-lock.yaml"
 
       # Frozen: prod is built from exactly the lockfile that was reviewed.
       - name: Install dependencies

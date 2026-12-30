@@ -29,21 +29,21 @@ The `aws` provider defaults to `eu-west-2`, and the `aws.us_east_1` alias carrie
 
 ### What runs where
 
-| Hostname | Serves |
-|----------|--------|
-| akli.dev, www.akli.dev | SSR function (Node 24, arm64) behind CloudFront, failing over to the `akli-site-<account>` bucket on 5xx. Static assets and `images/*` come straight from the bucket. See [ADR 0002](docs/adr/0002-ssr-on-a-streaming-function-url-with-s3-failover.md) |
-| pokedex., sandbox., storybook., plane.akli.dev | App Sites: each app's own `akli-<app>-<account>` bucket root, SPA fallback through error responses (403/404 → `/index.html`, 200). See [ADR 0003](docs/adr/0003-each-app-gets-its-own-subdomain-bucket-and-deploy-role.md) |
-| api.akli.dev | One distribution in front of the four HTTP APIs: `/pokedex/*` to Pokedex, `/auth/*` to Auth, `/recipes*` and `/me/*` to Recipes, `/paper-plane/*` to Paper Plane |
-| images.akli.dev | `recipes/*` from the recipe-images bucket, `blog/*` from the site bucket; anything else is denied by a CloudFront Function |
+| Hostname                                       | Serves                                                                                                                                                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| akli.dev, www.akli.dev                         | SSR function (Node 24, arm64) behind CloudFront, failing over to the `akli-site-<account>` bucket on 5xx. Static assets and `images/*` come straight from the bucket. See [ADR 0002](docs/adr/0002-ssr-on-a-streaming-function-url-with-s3-failover.md) |
+| pokedex., sandbox., storybook., plane.akli.dev | App Sites: each app's own `akli-<app>-<account>` bucket root, SPA fallback through error responses (403/404 → `/index.html`, 200). See [ADR 0003](docs/adr/0003-each-app-gets-its-own-subdomain-bucket-and-deploy-role.md)                              |
+| api.akli.dev                                   | One distribution in front of the four HTTP APIs: `/pokedex/*` to Pokedex, `/auth/*` to Auth, `/recipes*` and `/me/*` to Recipes, `/paper-plane/*` to Paper Plane                                                                                        |
+| images.akli.dev                                | `recipes/*` from the recipe-images bucket, `blog/*` from the site bucket; anything else is denied by a CloudFront Function                                                                                                                              |
 
 ### APIs
 
-| API | Throttle (default stage) | Notes |
-|-----|--------------------------|-------|
-| `pokedex-api` | 20 req/s, burst 40 | Read-only on `pokedex-pokemon`. Cached 5 min at the edge |
-| `auth-api` | 5 req/s, burst 10 | Cognito `akli-auth-user-pool`. JWT authoriser on every route but login, refresh and confirm-new-password. Three alarms, no actions |
-| `recipes-api` | 20 req/s, burst 40 | `recipes` table and the recipe-images bucket; uploads under `uploads/` trigger the `sharp` resizer. Every row that leaves the table, deleted or an expired Draft, reaches the `recipes-image-cleanup` function through the table's stream, which deletes its slug's images (ADR 0004). Public reads cached 60 s keyed on Origin, `/recipes/admin*` uncached |
-| `paper-plane-api` | 20 req/s, burst 40 | Leaderboard scored by re-running `@akli-dev/paper-plane`. Top list cached 30 s. Trusts `CloudFront-Viewer-Address` only on requests carrying the `X-Origin-Verify` secret |
+| API               | Throttle (default stage) | Notes                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pokedex-api`     | 20 req/s, burst 40       | Read-only on `pokedex-pokemon`. Cached 5 min at the edge                                                                                                                                                                                                                                                                                                    |
+| `auth-api`        | 5 req/s, burst 10        | Cognito `akli-auth-user-pool`. JWT authoriser on every route but login, refresh and confirm-new-password. Three alarms, no actions                                                                                                                                                                                                                          |
+| `recipes-api`     | 20 req/s, burst 40       | `recipes` table and the recipe-images bucket; uploads under `uploads/` trigger the `sharp` resizer. Every row that leaves the table, deleted or an expired Draft, reaches the `recipes-image-cleanup` function through the table's stream, which deletes its slug's images (ADR 0004). Public reads cached 60 s keyed on Origin, `/recipes/admin*` uncached |
+| `paper-plane-api` | 20 req/s, burst 40       | Leaderboard scored by re-running `@akli-dev/paper-plane`. Top list cached 30 s. Trusts `CloudFront-Viewer-Address` only on requests carrying the `X-Origin-Verify` secret                                                                                                                                                                                   |
 
 Throttling the default stage also caps direct `execute-api` calls, so nothing reaches a function faster than the stage allows.
 
@@ -74,27 +74,27 @@ The state bucket's name holds the account ID, which stays out of the repo, so `i
 
 ## Scripts
 
-| Command | Description |
-|---------|-------------|
-| `pnpm build` | Bundle each function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64; `sharp`'s linux-arm64 binary goes in the resizer's zip) |
-| `pnpm test` | Run the Jest tests (handlers, the build, scripts, and each contract suite against its in-memory adapter). Needs no Docker |
-| `pnpm test:contract` | Run the contract suites (recipe persistence, Paper Plane entries store and rate limiter) against their DynamoDB adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
-| `pnpm lint` | Lint with Oxlint, failing on warnings |
-| `pnpm lint:fix` | Lint with Oxlint and apply its fixes |
-| `pnpm format` | Format with Oxfmt, sorting imports (Terraform is left to `terraform fmt`) |
-| `pnpm check:format` | Check formatting with Oxfmt |
-| `pnpm typecheck` | Type-check the TypeScript |
-| `pnpm paper-plane:moderate` | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation") |
-| `pnpm recipe-images:orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images") |
+| Command                      | Description                                                                                                                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm build`                 | Bundle each function with esbuild into a deterministic zip in `functions/dist/` (Node 24, arm64; `sharp`'s linux-arm64 binary goes in the resizer's zip)                                                                              |
+| `pnpm test`                  | Run the Jest tests (handlers, the build, scripts, and each contract suite against its in-memory adapter). Needs no Docker                                                                                                             |
+| `pnpm test:contract`         | Run the contract suites (recipe persistence, Paper Plane entries store and rate limiter) against their DynamoDB adapters. Needs DynamoDB Local on port 8000 (`docker run -p 8000:8000 amazon/dynamodb-local`), or `DYNAMODB_ENDPOINT` |
+| `pnpm lint`                  | Lint with Oxlint, failing on warnings                                                                                                                                                                                                 |
+| `pnpm lint:fix`              | Lint with Oxlint and apply its fixes                                                                                                                                                                                                  |
+| `pnpm format`                | Format with Oxfmt, sorting imports (Terraform is left to `terraform fmt`)                                                                                                                                                             |
+| `pnpm check:format`          | Check formatting with Oxfmt                                                                                                                                                                                                           |
+| `pnpm typecheck`             | Type-check the TypeScript                                                                                                                                                                                                             |
+| `pnpm paper-plane:moderate`  | Delete or rename a Paper Plane leaderboard entry (see "Paper Plane moderation")                                                                                                                                                       |
+| `pnpm recipe-images:orphans` | Report, or with `--apply` delete, recipe images no recipe holds (see "Orphaned recipe images")                                                                                                                                        |
 
 Terraform checks, from the repo root:
 
-| Command | Description |
-|---------|-------------|
-| `terraform fmt -recursive` | Format every root and module |
-| `terraform -chdir=<dir> test` | `terraform test` against a mocked AWS provider, no credentials needed (after `init -backend=false`). Each root and module has suites |
-| `tflint --recursive --config "$PWD/.tflint.hcl"` | Lint with the AWS ruleset |
-| `trivy config terraform/` | Security scan. Accepted findings, each with a reason, are in `.trivyignore` |
+| Command                                          | Description                                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `terraform fmt -recursive`                       | Format every root and module                                                                                                         |
+| `terraform -chdir=<dir> test`                    | `terraform test` against a mocked AWS provider, no credentials needed (after `init -backend=false`). Each root and module has suites |
+| `tflint --recursive --config "$PWD/.tflint.hcl"` | Lint with the AWS ruleset                                                                                                            |
+| `trivy config terraform/`                        | Security scan. Accepted findings, each with a reason, are in `.trivyignore`                                                          |
 
 ## CI/CD
 
@@ -160,11 +160,11 @@ A slug prefix under `recipes/` or `uploads/recipes/` is orphaned when no row in 
 
 The provider's `default_tags` put these on every resource:
 
-| Tag | Value |
-|-----|-------|
-| Owner | Akli |
-| CostCenter | Website |
+| Tag         | Value      |
+| ----------- | ---------- |
+| Owner       | Akli       |
+| CostCenter  | Website    |
 | Environment | production |
-| ManagedBy | Terraform |
+| ManagedBy   | Terraform  |
 
 Each service file adds `Project`: `akli-website`, `akli-<app>` for App Sites, `akli-images`, `akli-api`, `pokedex`, `auth`, `recipes` or `paper-plane`.

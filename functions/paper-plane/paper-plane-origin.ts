@@ -1,5 +1,6 @@
-import { timingSafeEqual } from 'crypto'
-import { GetSecretValueCommand, type SecretsManagerClient } from '@aws-sdk/client-secrets-manager'
+import { timingSafeEqual } from "crypto";
+
+import { GetSecretValueCommand, type SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 
 /**
  * Whether a request came through api.akli.dev. The API's own execute-api URL
@@ -7,18 +8,21 @@ import { GetSecretValueCommand, type SecretsManagerClient } from '@aws-sdk/clien
  * header (see ApiStack). Only such a request's CloudFront headers, like the
  * viewer's address, can be trusted.
  */
-export type OriginCheck = (headers: Record<string, string | undefined> | undefined, nowMs: number) => Promise<boolean>
+export type OriginCheck = (
+  headers: Record<string, string | undefined> | undefined,
+  nowMs: number,
+) => Promise<boolean>;
 
 /** How long a container keeps the secret before reading it again, so a rotated secret is picked up. */
-const CACHE_MS = 5 * 60_000
+const CACHE_MS = 5 * 60_000;
 
 export interface OriginCheckConfig {
-  client: SecretsManagerClient
-  secretArn: string
+  client: SecretsManagerClient;
+  secretArn: string;
 }
 
 export const createOriginCheck = ({ client, secretArn }: OriginCheckConfig): OriginCheck => {
-  let cached: { secret: Promise<string>; expiresAt: number } | undefined
+  let cached: { secret: Promise<string>; expiresAt: number } | undefined;
 
   /** The secret, read at most once per `CACHE_MS`. A failed read is not kept. */
   const readSecret = (nowMs: number): Promise<string> => {
@@ -26,17 +30,17 @@ export const createOriginCheck = ({ client, secretArn }: OriginCheckConfig): Ori
       const secret = client
         .send(new GetSecretValueCommand({ SecretId: secretArn }))
         .then(({ SecretString }) => {
-          if (!SecretString) throw new Error('The origin secret is empty')
-          return SecretString
-        })
-      const entry = { secret, expiresAt: nowMs + CACHE_MS }
+          if (!SecretString) throw new Error("The origin secret is empty");
+          return SecretString;
+        });
+      const entry = { secret, expiresAt: nowMs + CACHE_MS };
       secret.catch(() => {
-        if (cached === entry) cached = undefined
-      })
-      cached = entry
+        if (cached === entry) cached = undefined;
+      });
+      cached = entry;
     }
-    return cached.secret
-  }
+    return cached.secret;
+  };
 
   /**
    * True only when the request carries the origin secret. When the secret
@@ -44,16 +48,16 @@ export const createOriginCheck = ({ client, secretArn }: OriginCheckConfig): Ori
    * by their connecting address.
    */
   return async (headers, nowMs) => {
-    const sent = headers?.['x-origin-verify']
-    if (!sent) return false
-    let secret: string
+    const sent = headers?.["x-origin-verify"];
+    if (!sent) return false;
+    let secret: string;
     try {
-      secret = await readSecret(nowMs)
+      secret = await readSecret(nowMs);
     } catch {
-      return false
+      return false;
     }
-    const expected = Buffer.from(secret)
-    const actual = Buffer.from(sent)
-    return actual.length === expected.length && timingSafeEqual(actual, expected)
-  }
-}
+    const expected = Buffer.from(secret);
+    const actual = Buffer.from(sent);
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  };
+};
