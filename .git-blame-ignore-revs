@@ -1,0 +1,4 @@
+# Formatting-only commits, skipped by git blame (git config blame.ignoreRevsFile .git-blame-ignore-revs)
+
+# style: format the repo with Oxfmt
+662053b049eda1cb75c46bb121966a633977dda5
