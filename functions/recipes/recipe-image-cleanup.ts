@@ -1,6 +1,4 @@
-import type { AttributeValue } from "@aws-sdk/client-dynamodb";
 import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
-import { unmarshall } from "@aws-sdk/util-dynamodb";
 import type { DynamoDBStreamEvent } from "aws-lambda";
 
 import { processedPrefix, uploadPrefix } from "./recipe-image";
@@ -44,7 +42,7 @@ export const createRecipeImageCleanup = ({ s3, bucketName }: RecipeImageCleanupD
       if (record.eventName !== "REMOVE") continue;
       const { OldImage: oldImage, ApproximateCreationDateTime: removedAtSeconds } =
         record.dynamodb ?? {};
-      const { slug } = oldImage ? unmarshall(oldImage as Record<string, AttributeValue>) : {};
+      const slug = oldImage?.slug?.S;
       if (typeof slug !== "string")
         throw new Error(`Stream record ${record.eventID} has no old image with a slug`);
       if (removedAtSeconds === undefined)

@@ -12,8 +12,9 @@ import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 
+import { isObject } from "../guards";
 import type { Body, HttpResult, Routes } from "../http-handler";
-import { createHttpHandler, error, isObject, json } from "../http-handler";
+import { createHttpHandler, error, json } from "../http-handler";
 import type { EntriesStore, NewBest } from "./paper-plane-entries";
 import { createDynamoEntriesStore } from "./paper-plane-entries-dynamodb";
 import { isEntryId, leaderboardPage, publicFields } from "./paper-plane-leaderboard";
@@ -50,6 +51,24 @@ const rateLimited = (retryAfterSeconds: number): HttpResult => {
 
 const invalidDesign = (reasons: unknown[]) =>
   error(400, "invalid-design", "This plane cannot be flown.", { reasons });
+
+const numberOrNaN = (value: unknown): number => (typeof value === "number" ? value : Number.NaN);
+
+/**
+ * Only the fields a design has, so nothing else the client sent is stored. A
+ * field of the wrong type becomes one `validateDesign` rejects.
+ */
+const toDesign = (sent: Body): Design => ({
+  wing: Array.isArray(sent.wing)
+    ? sent.wing.map((point: unknown) => ({
+        x: isObject(point) ? numberOrNaN(point.x) : Number.NaN,
+        y: isObject(point) ? numberOrNaN(point.y) : Number.NaN,
+      }))
+    : [],
+  noseFolds: numberOrNaN(sent.noseFolds),
+  elevatorBend: numberOrNaN(sent.elevatorBend),
+  wingtipFold: numberOrNaN(sent.wingtipFold),
+});
 
 const isPlayerId = (value: unknown): value is string => {
   return typeof value === "string" && PLAYER_ID.test(value);
@@ -123,16 +142,9 @@ export const createPaperPlaneRoutes = ({
     if (playerLimited) return playerLimited;
 
     if (!isObject(body.design)) return invalidDesign([]);
-    const validation = validateDesign(body.design as Design);
+    const design = toDesign(body.design);
+    const validation = validateDesign(design);
     if (!validation.valid) return invalidDesign(validation.reasons);
-    // Keep only the fields a design has, so nothing else the client sent is stored.
-    const { wing, noseFolds, elevatorBend, wingtipFold } = body.design as Design;
-    const design: Design = {
-      wing: wing.map(({ x, y }) => ({ x, y })),
-      noseFolds,
-      elevatorBend,
-      wingtipFold,
-    };
 
     const thrown = asThrow(body.throw);
     if (!thrown) {

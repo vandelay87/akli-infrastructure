@@ -10,6 +10,13 @@ const furthestFirst = (a: SliceStart, b: SliceStart): number => {
   );
 };
 
+const pageByPage = (pages: StoredEntry[][]): AsyncIterable<StoredEntry[]> => ({
+  [Symbol.asyncIterator]: () => {
+    const iterator = pages.values();
+    return { next: () => Promise.resolve(iterator.next()) };
+  },
+});
+
 export interface InMemoryEntriesStore extends EntriesStore {
   readonly entries: ReadonlyMap<string, StoredEntry>;
 }
@@ -32,9 +39,9 @@ export const createInMemoryEntriesStore = ({
   return {
     entries,
 
-    async putIfBest({ now, ...best }) {
+    putIfBest({ now, ...best }) {
       const stored = entries.get(best.playerId);
-      if (stored && stored.distance >= best.distance) return false;
+      if (stored && stored.distance >= best.distance) return Promise.resolve(false);
       entries.set(
         best.playerId,
         structuredClone({
@@ -45,20 +52,22 @@ export const createInMemoryEntriesStore = ({
           updatedAt: now,
         }),
       );
-      return true;
+      return Promise.resolve(true);
     },
 
-    async getEntry(playerId) {
+    getEntry(playerId) {
       const stored = entries.get(playerId);
-      return stored && structuredClone(stored);
+      return Promise.resolve(stored && structuredClone(stored));
     },
 
-    async rankOf(distance) {
-      return [...entries.values()].filter((entry) => entry.distance > distance).length + 1;
+    rankOf(distance) {
+      return Promise.resolve(
+        [...entries.values()].filter((entry) => entry.distance > distance).length + 1,
+      );
     },
 
-    async leaderboardSlice(limit, after) {
-      return [...entries.values()]
+    leaderboardSlice(limit, after) {
+      const rows = [...entries.values()]
         .sort(furthestFirst)
         .filter((entry) => !after || furthestFirst(entry, after) > 0)
         .slice(0, limit)
@@ -69,37 +78,42 @@ export const createInMemoryEntriesStore = ({
           displayName,
           silhouette: structuredClone(silhouette),
         }));
+      return Promise.resolve(rows);
     },
 
-    async playerIdOfEntry(entryId) {
-      return [...entries.values()].find((entry) => entry.entryId === entryId)?.playerId;
+    playerIdOfEntry(entryId) {
+      return Promise.resolve(
+        [...entries.values()].find((entry) => entry.entryId === entryId)?.playerId,
+      );
     },
 
-    async *allEntries() {
+    allEntries() {
       const all = [...entries.values()].sort((a, b) => (a.playerId < b.playerId ? -1 : 1));
+      const pages: StoredEntry[][] = [];
       for (let start = 0; start < all.length; start += pageSize) {
-        yield structuredClone(all.slice(start, start + pageSize));
+        pages.push(structuredClone(all.slice(start, start + pageSize)));
       }
+      return pageByPage(pages);
     },
 
-    async rename(playerId, displayName, now) {
+    rename(playerId, displayName, now) {
       const stored = entries.get(playerId);
-      if (!stored) return false;
+      if (!stored) return Promise.resolve(false);
       Object.assign(stored, { displayName, updatedAt: now });
-      return true;
+      return Promise.resolve(true);
     },
 
-    async deleteEntry(playerId) {
+    deleteEntry(playerId) {
       const stored = entries.get(playerId);
       entries.delete(playerId);
-      return stored && structuredClone(stored);
+      return Promise.resolve(stored && structuredClone(stored));
     },
 
-    async rewriteRescored(seen, { distance, silhouette, simulationVersion }) {
+    rewriteRescored(seen, { distance, silhouette, simulationVersion }) {
       const stored = entries.get(seen.playerId);
-      if (!stored || stored.updatedAt !== seen.updatedAt) return false;
+      if (!stored || stored.updatedAt !== seen.updatedAt) return Promise.resolve(false);
       Object.assign(stored, structuredClone({ distance, silhouette, simulationVersion }));
-      return true;
+      return Promise.resolve(true);
     },
   };
 };

@@ -35,9 +35,8 @@ export const processedKey = (image: RecipeImage): string =>
 
 export const variantKeys = (image: RecipeImage): Record<Variant, string> => {
   const base = processedKey(image);
-  return Object.fromEntries(
-    VARIANTS.map((variant) => [variant, `${base}-${variant}.webp`]),
-  ) as Record<Variant, string>;
+  const keyOf = (variant: Variant) => `${base}-${variant}.webp`;
+  return { thumb: keyOf("thumb"), medium: keyOf("medium"), full: keyOf("full") };
 };
 
 export const RESERVED_SLUGS: readonly string[] = ["new", "admin", "drafts", "images"];

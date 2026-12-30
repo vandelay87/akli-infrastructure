@@ -66,7 +66,7 @@ export const apiEvent = ({
     ...(queryStringParameters ? { queryStringParameters } : {}),
     ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
   };
-  return event as APIGatewayProxyEventV2;
+  return event;
 };
 
 const flatClaims = ({ sub, email, name, groups }: ApiEventClaims): Record<string, string> => {

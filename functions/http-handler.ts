@@ -5,6 +5,8 @@ import type {
   APIGatewayProxyStructuredResultV2,
 } from "aws-lambda";
 
+import { isObject } from "./guards";
+
 export type HttpResult = APIGatewayProxyStructuredResultV2;
 
 export type Body = Record<string, unknown>;
@@ -107,9 +109,6 @@ export const missingFields = (body: Body, fields: string[]): HttpResult | undefi
     { fields: missing },
   );
 };
-
-export const isObject = (value: unknown): value is Body =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The body as a JSON object, `{}` when there is none, or undefined when it is anything else. */
 const parseBody = (event: APIGatewayProxyEventV2): Body | undefined => {
