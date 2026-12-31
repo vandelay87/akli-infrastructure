@@ -10,6 +10,7 @@ import {
   UpdateCommand,
   type DynamoDBDocumentClient,
 } from "@aws-sdk/lib-dynamodb";
+import { z } from "zod/mini";
 
 import type { LeaderboardRow, EntriesStore, StoredEntry } from "./paper-plane-entries";
 import { BOARD } from "./paper-plane-entries";
@@ -44,6 +45,40 @@ export const ENTRIES_TABLE_SCHEMA = {
 
 const { indexes } = ENTRIES_TABLE_SCHEMA;
 
+const wingSchema = z.array(z.object({ x: z.number(), y: z.number() }));
+const silhouetteSchema = z.object({ wing: wingSchema });
+
+const storedEntrySchema = z.object({
+  playerId: z.string(),
+  entryId: z.string(),
+  board: z.string(),
+  displayName: z.string(),
+  design: z.object({
+    wing: wingSchema,
+    noseFolds: z.number(),
+    elevatorBend: z.number(),
+    wingtipFold: z.number(),
+  }),
+  throw: z.object({ angle: z.number(), power: z.number(), releaseHeight: z.number() }),
+  distance: z.number(),
+  silhouette: silhouetteSchema,
+  simulationVersion: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+}) satisfies z.ZodMiniType<StoredEntry>;
+
+/** What the by-distance index projects: its keys, the display name and the silhouette. */
+const rankedRowSchema = z.pick(storedEntrySchema, {
+  playerId: true,
+  distance: true,
+  displayName: true,
+  silhouette: true,
+}) satisfies z.ZodMiniType<Omit<LeaderboardRow, "entryId">>;
+
+const entryIdRowSchema = z.pick(storedEntrySchema, { playerId: true, entryId: true });
+const maybePlayerIdRowSchema = z.optional(z.pick(storedEntrySchema, { playerId: true }));
+const maybeStoredEntrySchema = z.optional(storedEntrySchema);
+
 export interface DynamoEntriesConfig {
   client: DynamoDBDocumentClient;
   tableName: string;
@@ -74,7 +109,7 @@ export const createDynamoEntriesStore = ({
    */
   const entryIdsOf = async (playerIds: string[]): Promise<Map<string, string>> => {
     const ids = new Map<string, string>();
-    let keys = playerIds.map((playerId) => ({ playerId }));
+    let keys: Record<string, unknown>[] = playerIds.map((playerId) => ({ playerId }));
     while (keys.length > 0) {
       const result = await client.send(
         new BatchGetCommand({
@@ -82,9 +117,10 @@ export const createDynamoEntriesStore = ({
         }),
       );
       for (const item of result.Responses?.[tableName] ?? []) {
-        ids.set(item.playerId as string, item.entryId as string);
+        const { playerId, entryId } = entryIdRowSchema.parse(item);
+        ids.set(playerId, entryId);
       }
-      keys = (result.UnprocessedKeys?.[tableName]?.Keys ?? []) as { playerId: string }[];
+      keys = result.UnprocessedKeys?.[tableName]?.Keys ?? [];
     }
     return ids;
   };
@@ -124,7 +160,7 @@ export const createDynamoEntriesStore = ({
 
     async getEntry(playerId) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: { playerId } }));
-      return result.Item as StoredEntry | undefined;
+      return maybeStoredEntrySchema.parse(result.Item);
     },
 
     async rankOf(distance) {
@@ -168,7 +204,7 @@ export const createDynamoEntriesStore = ({
             ExclusiveStartKey: startKey,
           }),
         );
-        const rows = (result.Items ?? []) as Omit<LeaderboardRow, "entryId">[];
+        const rows = (result.Items ?? []).map((item) => rankedRowSchema.parse(item));
         const entryIds = await entryIdsOf(rows.map((row) => row.playerId));
         for (const { playerId, distance, displayName, silhouette } of rows) {
           const entryId = entryIds.get(playerId);
@@ -190,7 +226,7 @@ export const createDynamoEntriesStore = ({
           Limit: 1,
         }),
       );
-      return result.Items?.[0]?.playerId as string | undefined;
+      return maybePlayerIdRowSchema.parse(result.Items?.[0])?.playerId;
     },
 
     async *allEntries() {
@@ -199,7 +235,7 @@ export const createDynamoEntriesStore = ({
         const page = await client.send(
           new ScanCommand({ TableName: tableName, Limit: pageSize, ExclusiveStartKey: startKey }),
         );
-        yield (page.Items ?? []) as StoredEntry[];
+        yield (page.Items ?? []).map((item) => storedEntrySchema.parse(item));
         startKey = page.LastEvaluatedKey;
       } while (startKey);
     },
@@ -222,7 +258,7 @@ export const createDynamoEntriesStore = ({
       const result = await client.send(
         new DeleteCommand({ TableName: tableName, Key: { playerId }, ReturnValues: "ALL_OLD" }),
       );
-      return result.Attributes as StoredEntry | undefined;
+      return maybeStoredEntrySchema.parse(result.Attributes);
     },
 
     rewriteRescored(seen, rescored) {

@@ -6,6 +6,7 @@ import {
   type GlobalSecondaryIndex,
 } from "@aws-sdk/client-dynamodb";
 import { BatchWriteCommand, DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { afterAll } from "@jest/globals";
 
 import {
   createDynamoEntriesStore,

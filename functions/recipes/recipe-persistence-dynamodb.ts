@@ -11,10 +11,12 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 
+import { isObject, unreachable } from "../guards";
 import { processedKey, uploadKey, variantKeys } from "./recipe-image";
 import {
   applyChange,
   commitFailure,
+  numberMapOf,
   recipeFromRow,
   tagsOf,
   type Precondition,
@@ -135,13 +137,17 @@ const conditionFor = (
         },
       };
     }
+    default:
+      return unreachable(precondition);
   }
 };
 
 const S3_DELETE_LIMIT = 1000;
 
-const isConditionFailure = (error: unknown): boolean =>
-  (error as { name?: string }).name === "ConditionalCheckFailedException";
+const isConditionFailure = (
+  error: unknown,
+): error is Pick<ConditionalCheckFailedException, "Item"> =>
+  isObject(error) && error.name === "ConditionalCheckFailedException";
 
 export interface DynamoRecipePersistenceConfig {
   readonly client: DynamoDBDocumentClient;
@@ -172,7 +178,7 @@ export const createDynamoRecipePersistence = ({
           ExclusiveStartKey: startKey,
         }),
       );
-      rows.push(...((page.Items ?? []) as RecipeRow[]));
+      rows.push(...(page.Items ?? []));
       startKey = page.LastEvaluatedKey;
     } while (startKey);
     return rows;
@@ -220,7 +226,7 @@ export const createDynamoRecipePersistence = ({
         ExpressionAttributeNames: { "#uploads": "uploadsInProgress" },
       }),
     );
-    return (result.Item?.uploadsInProgress as Record<string, number> | undefined) ?? {};
+    return numberMapOf(result.Item?.uploadsInProgress);
   };
 
   const getById = async (id: string): Promise<Recipe | undefined> => {
@@ -252,7 +258,8 @@ export const createDynamoRecipePersistence = ({
 
     async findBySlug(slug) {
       const keys = await queryIndex(indexes.slug, slug);
-      const holders = await Promise.all(keys.map((key) => getById(key.id as string)));
+      const ids = keys.map(({ id }) => id).filter((id) => typeof id === "string");
+      const holders = await Promise.all(ids.map(getById));
       return holders.filter((recipe): recipe is Recipe => recipe !== undefined);
     },
 
@@ -345,7 +352,7 @@ export const createDynamoRecipePersistence = ({
             ReturnValuesOnConditionCheckFailure: "ALL_OLD",
           }),
         );
-        const previous = result.Attributes as RecipeRow | undefined;
+        const previous: RecipeRow | undefined = result.Attributes;
         return {
           committed: true,
           recipe: recipeFromRow(applyChange(id, previous, change)),
@@ -353,7 +360,7 @@ export const createDynamoRecipePersistence = ({
         };
       } catch (error) {
         if (isConditionFailure(error)) {
-          const current = (error as ConditionalCheckFailedException).Item;
+          const current = error.Item;
           return {
             committed: false,
             reason: commitFailure(precondition, current ? unmarshall(current) : undefined),

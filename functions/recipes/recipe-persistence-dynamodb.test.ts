@@ -1,9 +1,10 @@
 import { join } from "node:path";
 
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DeleteObjectsCommand, S3Client, type PutObjectCommand } from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { afterAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { mockClient } from "aws-sdk-client-mock";
 
 import { byName, terraformTable } from "../terraform-table";
@@ -11,7 +12,7 @@ import { coverImageOf, stepImageOf } from "./recipe-image";
 import { createDynamoRecipePersistence, RECIPES_TABLE_SCHEMA } from "./recipe-persistence-dynamodb";
 
 jest.mock("@aws-sdk/s3-request-presigner", () => ({
-  getSignedUrl: jest.fn().mockResolvedValue("https://signed.example/upload"),
+  getSignedUrl: jest.fn<() => Promise<string>>().mockResolvedValue("https://signed.example/upload"),
 }));
 
 const RECIPES_TF = join(__dirname, "../../terraform/prod/recipes.tf");
@@ -34,7 +35,9 @@ describe("RECIPES_TABLE_SCHEMA", () => {
 describe("deleting Recipe Images", () => {
   const s3Mock = mockClient(S3Client);
 
-  beforeEach(() => s3Mock.reset());
+  beforeEach(() => {
+    s3Mock.reset();
+  });
   afterAll(() => s3Mock.restore());
 
   const persistence = () =>
@@ -48,7 +51,7 @@ describe("deleting Recipe Images", () => {
   const deletedKeys = () =>
     s3Mock.commandCalls(DeleteObjectsCommand).flatMap((call) => {
       expect(call.args[0].input.Bucket).toBe("recipe-images");
-      return call.args[0].input.Delete?.Objects?.map((object) => object.Key) ?? [];
+      return call.args[0].input.Delete?.Objects?.flatMap((object) => object.Key ?? []) ?? [];
     });
 
   it("deletes each image's three variants", async () => {
@@ -113,11 +116,8 @@ describe("presigning an upload", () => {
       "https://signed.example/upload",
     );
 
-    const [, command, options] = (getSignedUrl as jest.Mock).mock.calls[0] as [
-      unknown,
-      PutObjectCommand,
-      { expiresIn: number },
-    ];
+    const [, command, options] = jest.mocked(getSignedUrl).mock.calls[0];
+    expect(command).toBeInstanceOf(PutObjectCommand);
     expect(command.input).toEqual({
       Bucket: "recipe-images",
       Key: "uploads/recipes/lamb-ragu/step-step-1",

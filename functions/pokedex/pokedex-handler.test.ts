@@ -1,8 +1,8 @@
 import { DynamoDBClient, ScanCommand, GetItemCommand } from "@aws-sdk/client-dynamodb";
-import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { mockClient } from "aws-sdk-client-mock";
 
-import { apiEvent } from "../api-event";
+import { apiEvent, jsonBody } from "../api-event";
 
 const ddbMock = mockClient(DynamoDBClient);
 
@@ -12,8 +12,6 @@ const listRequest = () => apiEvent({ routeKey: "GET /pokedex/pokemon" });
 
 const detailRequest = (id: string) =>
   apiEvent({ routeKey: "GET /pokedex/pokemon/{id}", pathParameters: { id } });
-
-const parse = (result: APIGatewayProxyStructuredResultV2) => JSON.parse(result.body as string);
 
 const samplePokemonItem = {
   id: { N: "1" },
@@ -66,19 +64,19 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(listRequest());
 
       expect(result.statusCode).toBe(200);
-      const body = parse(result);
-      expect(body).toHaveProperty("pokemon");
-      expect(body).toHaveProperty("count");
-      expect(body).toHaveProperty("nextToken");
-      expect(Array.isArray(body.pokemon)).toBe(true);
-      expect(body.pokemon[0]).toEqual({
-        id: 1,
-        name: "Bulbasaur",
-        types: ["Grass", "Poison"],
-        sprite: "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png",
+      expect(jsonBody(result)).toEqual({
+        pokemon: [
+          {
+            id: 1,
+            name: "Bulbasaur",
+            types: ["Grass", "Poison"],
+            sprite:
+              "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png",
+          },
+        ],
+        count: 1,
+        nextToken: null,
       });
-      expect(body.count).toBe(1);
-      expect(body.nextToken).toBeNull();
     });
 
     it("returns summary fields only (id, name, types, sprite)", async () => {
@@ -91,9 +89,18 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(listRequest());
 
       expect(result.statusCode).toBe(200);
-      const body = parse(result);
-      const pokemon = body.pokemon[0];
-      expect(Object.keys(pokemon).sort()).toEqual(["id", "name", "sprite", "types"]);
+      expect(jsonBody(result)).toEqual(
+        expect.objectContaining({
+          pokemon: [
+            {
+              id: expect.anything(),
+              name: expect.anything(),
+              sprite: expect.anything(),
+              types: expect.anything(),
+            },
+          ],
+        }),
+      );
     });
   });
 
@@ -106,7 +113,7 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(detailRequest("1"));
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         id: 1,
         name: "Bulbasaur",
         types: ["Grass", "Poison"],
@@ -137,7 +144,7 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(detailRequest("999"));
 
       expect(result.statusCode).toBe(404);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         error: "pokemon-not-found",
         message: "There is no Pokémon with this ID.",
       });
@@ -147,7 +154,7 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(detailRequest("pikachu"));
 
       expect(result.statusCode).toBe(404);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         error: "pokemon-not-found",
         message: "There is no Pokémon with this ID.",
       });
@@ -159,7 +166,7 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(apiEvent({ routeKey: "GET /unknown" }));
 
       expect(result.statusCode).toBe(404);
-      expect(parse(result)).toEqual({ error: "not-found", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "not-found", message: expect.any(String) });
     });
   });
 
@@ -170,7 +177,7 @@ describe("Pokedex Lambda handler", () => {
       const result = await handler(listRequest());
 
       expect(result.statusCode).toBe(500);
-      expect(parse(result)).toEqual({ error: "internal", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "internal", message: expect.any(String) });
     });
   });
 });

@@ -1,5 +1,7 @@
 import { join } from "node:path";
 
+import { describe, expect, it } from "@jest/globals";
+
 import { routes as authAdminRoutes } from "./auth/auth-admin-handler";
 import { routes as authRoutes } from "./auth/auth-handler";
 import type { Routes } from "./http-handler";

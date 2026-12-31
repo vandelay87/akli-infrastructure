@@ -1,5 +1,7 @@
 import { join } from "node:path";
 
+import { describe, expect, it } from "@jest/globals";
+
 import { terraformTable } from "../terraform-table";
 import { RATE_LIMITS_TABLE_SCHEMA } from "./paper-plane-rate-limiter-dynamodb";
 

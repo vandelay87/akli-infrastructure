@@ -4,17 +4,15 @@ import {
   InitiateAuthCommand,
   RespondToAuthChallengeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { mockClient } from "aws-sdk-client-mock";
 
-import { apiEvent } from "../api-event";
+import { apiEvent, jsonBody } from "../api-event";
 import { handler } from "./auth-handler";
 
 const cognitoMock = mockClient(CognitoIdentityProviderClient);
 
 const USER = { sub: "user-1", email: "user@example.com" };
-
-const parse = (result: APIGatewayProxyStructuredResultV2) => JSON.parse(result.body as string);
 
 const notAuthorized = (): Error => {
   const failure = new Error("Incorrect username or password.");
@@ -53,7 +51,7 @@ describe("Auth Lambda handler", () => {
       const result = await handler(login("P@ssw0rd!"));
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         accessToken: "mock-access-token",
         idToken: "mock-id-token",
         refreshToken: "mock-refresh-token",
@@ -66,7 +64,10 @@ describe("Auth Lambda handler", () => {
       const result = await handler(login("wrong-password"));
 
       expect(result.statusCode).toBe(401);
-      expect(parse(result)).toEqual({ error: "invalid-credentials", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({
+        error: "invalid-credentials",
+        message: expect.any(String),
+      });
     });
 
     it("returns 200 with challengeName and session when NEW_PASSWORD_REQUIRED", async () => {
@@ -77,7 +78,7 @@ describe("Auth Lambda handler", () => {
       const result = await handler(login("TempPass1!"));
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         challengeName: "NEW_PASSWORD_REQUIRED",
         session: "mock-session-token",
       });
@@ -89,7 +90,7 @@ describe("Auth Lambda handler", () => {
       );
 
       expect(result.statusCode).toBe(400);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         error: "missing-fields",
         message: expect.any(String),
         fields: ["password"],
@@ -102,7 +103,7 @@ describe("Auth Lambda handler", () => {
       const result = await handler(login("P@ssw0rd!"));
 
       expect(result.statusCode).toBe(500);
-      expect(parse(result)).toEqual({ error: "internal", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "internal", message: expect.any(String) });
     });
   });
 
@@ -128,7 +129,7 @@ describe("Auth Lambda handler", () => {
       );
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         accessToken: "mock-access-token",
         idToken: "mock-id-token",
         refreshToken: "mock-refresh-token",
@@ -144,7 +145,7 @@ describe("Auth Lambda handler", () => {
       );
 
       expect(result.statusCode).toBe(400);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         error: "missing-fields",
         message: expect.any(String),
         fields: ["newPassword", "session"],
@@ -166,7 +167,7 @@ describe("Auth Lambda handler", () => {
       );
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         accessToken: "mock-new-access-token",
         idToken: "mock-new-id-token",
       });
@@ -183,7 +184,10 @@ describe("Auth Lambda handler", () => {
       );
 
       expect(result.statusCode).toBe(401);
-      expect(parse(result)).toEqual({ error: "invalid-credentials", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({
+        error: "invalid-credentials",
+        message: expect.any(String),
+      });
     });
   });
 
@@ -194,7 +198,7 @@ describe("Auth Lambda handler", () => {
       const result = await handler(changePassword());
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({ message: "Password changed successfully" });
+      expect(jsonBody(result)).toEqual({ message: "Password changed successfully" });
       expect(cognitoMock.commandCalls(ChangePasswordCommand)[0].args[0].input.AccessToken).toBe(
         "mock-access-token",
       );
@@ -204,7 +208,7 @@ describe("Auth Lambda handler", () => {
       const result = await handler(changePassword({}));
 
       expect(result.statusCode).toBe(401);
-      expect(parse(result)).toEqual({ error: "unauthenticated", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "unauthenticated", message: expect.any(String) });
     });
 
     it("returns 401 invalid-credentials when the previous password is wrong", async () => {
@@ -213,7 +217,10 @@ describe("Auth Lambda handler", () => {
       const result = await handler(changePassword());
 
       expect(result.statusCode).toBe(401);
-      expect(parse(result)).toEqual({ error: "invalid-credentials", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({
+        error: "invalid-credentials",
+        message: expect.any(String),
+      });
     });
   });
 
@@ -234,7 +241,7 @@ describe("Auth Lambda handler", () => {
       );
 
       expect(result.statusCode).toBe(400);
-      expect(parse(result)).toEqual({ error: "invalid-request", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "invalid-request", message: expect.any(String) });
     });
   });
 
@@ -243,7 +250,7 @@ describe("Auth Lambda handler", () => {
       const result = await handler(apiEvent({ routeKey: "GET /auth/unknown" }));
 
       expect(result.statusCode).toBe(404);
-      expect(parse(result)).toEqual({ error: "not-found", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "not-found", message: expect.any(String) });
     });
   });
 });

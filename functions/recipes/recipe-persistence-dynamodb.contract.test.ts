@@ -7,6 +7,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { S3Client } from "@aws-sdk/client-s3";
 import { BatchWriteCommand, DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { afterAll } from "@jest/globals";
 
 import { createDynamoRecipePersistence, RECIPES_TABLE_SCHEMA } from "./recipe-persistence-dynamodb";
 import {

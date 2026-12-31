@@ -6,10 +6,10 @@ import {
   AdminDeleteUserCommand,
   AdminAddUserToGroupCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { mockClient } from "aws-sdk-client-mock";
 
-import { apiEvent, type ApiEventClaims } from "../api-event";
+import { apiEvent, type ApiEventClaims, jsonBody } from "../api-event";
 import { handler } from "./auth-admin-handler";
 
 const cognitoMock = mockClient(CognitoIdentityProviderClient);
@@ -24,8 +24,6 @@ const NON_ADMIN: ApiEventClaims = {
   email: "user@example.com",
   groups: ["contributor"],
 };
-
-const parse = (result: APIGatewayProxyStructuredResultV2) => JSON.parse(result.body as string);
 
 const listUsers = (claims: ApiEventClaims = ADMIN) =>
   apiEvent({ routeKey: "GET /auth/users", claims });
@@ -67,7 +65,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(event);
 
       expect(result.statusCode).toBe(403);
-      expect(parse(result)).toEqual({ error: "forbidden", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "forbidden", message: expect.any(String) });
       expect(cognitoMock.calls()).toHaveLength(0);
     });
 
@@ -75,7 +73,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(listUsers({ sub: "no-groups" }));
 
       expect(result.statusCode).toBe(403);
-      expect(parse(result)).toEqual({ error: "forbidden", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "forbidden", message: expect.any(String) });
     });
   });
 
@@ -104,7 +102,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(listUsers());
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual([
+      expect(jsonBody(result)).toEqual([
         { email: "alice@example.com", userId: "user-id-1", role: "admin", status: "confirmed" },
         { email: "bob@example.com", userId: "user-id-2", role: "contributor", status: "pending" },
       ]);
@@ -140,11 +138,15 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(listUsers());
 
       expect(result.statusCode).toBe(200);
-      const body = parse(result) as Array<{ userId: string; role: string }>;
+      const body = jsonBody(result);
       expect(body).toHaveLength(63);
-      expect(body.find((u) => u.userId === "late-admin")?.role).toBe("admin");
-      expect(body.find((u) => u.userId === "user-1")?.role).toBe("admin");
-      expect(body.find((u) => u.userId === "user-61")?.role).toBe("contributor");
+      expect(body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ userId: "late-admin", role: "admin" }),
+          expect.objectContaining({ userId: "user-1", role: "admin" }),
+          expect.objectContaining({ userId: "user-61", role: "contributor" }),
+        ]),
+      );
     });
 
     it("returns contributor when no users are in the admin group", async () => {
@@ -163,7 +165,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(listUsers());
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual([
+      expect(jsonBody(result)).toEqual([
         {
           email: "alice@example.com",
           userId: "user-id-1",
@@ -181,7 +183,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(listUsers());
 
       expect(result.statusCode).toBe(500);
-      expect(parse(result)).toEqual({ error: "internal", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "internal", message: expect.any(String) });
     });
   });
 
@@ -200,7 +202,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(createUser());
 
       expect(result.statusCode).toBe(201);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         userId: "new-user-id",
         email: "new@example.com",
         status: "pending",
@@ -217,7 +219,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(createUser());
 
       expect(result.statusCode).toBe(409);
-      expect(parse(result)).toEqual({ error: "user-exists", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "user-exists", message: expect.any(String) });
       expect(cognitoMock.commandCalls(AdminAddUserToGroupCommand)).toHaveLength(0);
     });
 
@@ -225,7 +227,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(createUser({ email: "new@example.com" }));
 
       expect(result.statusCode).toBe(400);
-      expect(parse(result)).toEqual({
+      expect(jsonBody(result)).toEqual({
         error: "missing-fields",
         message: expect.any(String),
         fields: ["role"],
@@ -236,7 +238,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(createUser('{"email":'));
 
       expect(result.statusCode).toBe(400);
-      expect(parse(result)).toEqual({ error: "invalid-request", message: expect.any(String) });
+      expect(jsonBody(result)).toEqual({ error: "invalid-request", message: expect.any(String) });
     });
   });
 
@@ -247,7 +249,7 @@ describe("Auth Admin Lambda handler", () => {
       const result = await handler(deleteUser());
 
       expect(result.statusCode).toBe(200);
-      expect(parse(result)).toEqual({ message: "User deleted successfully" });
+      expect(jsonBody(result)).toEqual({ message: "User deleted successfully" });
       expect(cognitoMock.commandCalls(AdminDeleteUserCommand)[0].args[0].input).toMatchObject({
         Username: "target-user-id",
       });

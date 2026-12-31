@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import type { EntriesStore, NewBest, StoredEntry } from "./paper-plane-entries";
 import { BOARD } from "./paper-plane-entries";
 

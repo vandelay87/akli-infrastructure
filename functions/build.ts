@@ -4,6 +4,8 @@ import * as path from "path";
 import { build } from "esbuild";
 import { zipSync } from "fflate";
 
+import { isObject } from "./guards";
+
 const FUNCTIONS_DIR = __dirname;
 const REPO_ROOT = path.join(FUNCTIONS_DIR, "..");
 
@@ -79,6 +81,14 @@ const listFiles = (dir: string): string[] =>
       : [entry.name];
   });
 
+const dependencyNames = (
+  pkg: unknown,
+  field: "dependencies" | "optionalDependencies",
+): string[] => {
+  const deps = isObject(pkg) ? pkg[field] : undefined;
+  return isObject(deps) ? Object.keys(deps) : [];
+};
+
 // Collects a package and everything it needs at runtime as node_modules/**
 // files, so it can sit beside a bundle that leaves it external.
 const packageFiles = (name: string): Files => {
@@ -95,9 +105,9 @@ const packageFiles = (name: string): Files => {
     for (const file of listFiles(pkgDir)) {
       files[prefix + file.split(path.sep).join("/")] = fs.readFileSync(path.join(pkgDir, file));
     }
-    const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf-8"));
-    for (const dep of Object.keys(pkg.dependencies ?? {})) visit(dep, pkgDir, false);
-    for (const dep of Object.keys(pkg.optionalDependencies ?? {})) visit(dep, pkgDir, true);
+    const pkg: unknown = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf-8"));
+    for (const dep of dependencyNames(pkg, "dependencies")) visit(dep, pkgDir, false);
+    for (const dep of dependencyNames(pkg, "optionalDependencies")) visit(dep, pkgDir, true);
   };
   visit(name, REPO_ROOT, false);
   return files;
@@ -118,10 +128,8 @@ export const buildFunctions = async ({ outDir }: { outDir: string }): Promise<st
   return Promise.all(
     Object.entries(FUNCTIONS).map(async ([name, source]) => {
       const unbundled = source.nodeModules ?? [];
-      const files = Object.assign(
-        await bundle(source.entry, unbundled),
-        ...unbundled.map(packageFiles),
-      );
+      const files = await bundle(source.entry, unbundled);
+      for (const pkg of unbundled) Object.assign(files, packageFiles(pkg));
       const zipPath = path.join(outDir, `${name}.zip`);
       fs.writeFileSync(zipPath, zip(files));
       return zipPath;

@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@jest/globals";
+
 import { coverImageOf, stepImageOf } from "./recipe-image";
 import type { RecipeRow } from "./recipe-persistence";
 import { createInMemoryRecipePersistence } from "./recipe-persistence-memory";
@@ -231,9 +233,10 @@ describe("Recipe store lifecycle", () => {
       const persistence = createInMemoryRecipePersistence([draft({ id: "refreshed" })]);
       const staleLookup = {
         ...persistence,
-        findBySlug: async () => [
-          { id: "refreshed", tags: [], status: "draft" as const, ttl: NOW_SECONDS - 1 },
-        ],
+        findBySlug: () =>
+          Promise.resolve([
+            { id: "refreshed", tags: [], status: "draft" as const, ttl: NOW_SECONDS - 1 },
+          ]),
       };
       const store = createRecipeStore({ persistence: staleLookup, clock: () => NOW });
 

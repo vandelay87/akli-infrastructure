@@ -1,3 +1,4 @@
+import { isObject } from "../guards";
 import type { EntriesStore, LeaderboardRow, SliceStart } from "./paper-plane-entries";
 
 /**
@@ -44,8 +45,8 @@ const encodeCursor = (cursor: Cursor): string => {
 const decodeCursor = (raw: string): Cursor | undefined => {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString());
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const { d, e } = parsed as Record<string, unknown>;
+    if (!isObject(parsed)) return undefined;
+    const { d, e } = parsed;
     if (typeof d !== "number" || !isEntryId(e)) return undefined;
     return { d, e };
   } catch {

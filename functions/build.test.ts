@@ -3,7 +3,9 @@ import * as fs from "fs";
 import { createRequire } from "module";
 import * as os from "os";
 import * as path from "path";
+import * as vm from "vm";
 
+import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { unzipSync } from "fflate";
 
 import { buildFunctions } from "./build";
@@ -28,9 +30,10 @@ const FUNCTION_NAMES = [
 // sharp's native binary is linux-arm64 only, so it can't load on the machine
 // running the tests: stub it, since only the handler export is under test.
 const loadBundle = (source: string): Record<string, unknown> => {
-  const module = { exports: {} as Record<string, unknown> };
-  const requireForBundle = (id: string) => (id === "sharp" ? {} : repoRequire(id));
-  new Function("module", "exports", "require", source)(module, module.exports, requireForBundle);
+  const module: { exports: Record<string, unknown> } = { exports: {} };
+  const requireForBundle = (id: string): unknown => (id === "sharp" ? {} : repoRequire(id));
+  const run = vm.compileFunction(source, ["module", "exports", "require"]);
+  Reflect.apply(run, undefined, [module, module.exports, requireForBundle]);
   return module.exports;
 };
 

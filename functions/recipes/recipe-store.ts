@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { isObject } from "../guards";
 import {
   coverImageOf,
   isValidSlug,
@@ -8,13 +9,7 @@ import {
   type RecipeImage,
   type Slot,
 } from "./recipe-image";
-import type {
-  Precondition,
-  Recipe,
-  RecipePersistence,
-  RecipeRow,
-  RecipeStep,
-} from "./recipe-persistence";
+import type { Precondition, Recipe, RecipePersistence, RecipeRow } from "./recipe-persistence";
 
 export type Clock = () => Date;
 
@@ -99,9 +94,6 @@ export const UPLOAD_URL_SECONDS = 15 * 60;
 
 const UPLOAD_LOCK_SECONDS = UPLOAD_URL_SECONDS + 5 * 60;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const EDITABLE_FIELDS = {
   title: (value: unknown) => typeof value === "string",
   intro: (value: unknown) => typeof value === "string",
@@ -115,8 +107,6 @@ const EDITABLE_FIELDS = {
   slug: (value: unknown) => typeof value === "string",
 } satisfies Record<string, (value: unknown) => boolean>;
 
-type EditableField = keyof typeof EDITABLE_FIELDS;
-
 type InvalidField = Extract<PatchOutcome, { outcome: "invalid_field" }>;
 
 const withoutProcessedAt = (image: unknown): unknown => {
@@ -129,25 +119,25 @@ const editsFrom = (
   body: Readonly<Record<string, unknown>>,
 ): { edits: Record<string, unknown> } | InvalidField => {
   const edits: Record<string, unknown> = {};
-  for (const field of Object.keys(EDITABLE_FIELDS) as EditableField[]) {
+  for (const [field, isValid] of Object.entries(EDITABLE_FIELDS)) {
     if (!(field in body)) continue;
     const value = body[field];
-    if (!EDITABLE_FIELDS[field](value))
-      return { outcome: "invalid_field", code: "invalid-field", field };
+    if (!isValid(value)) return { outcome: "invalid_field", code: "invalid-field", field };
     edits[field] = value;
   }
 
   if ("coverImage" in edits) edits.coverImage = withoutProcessedAt(edits.coverImage);
   if (Array.isArray(edits.steps)) {
+    const steps = edits.steps.filter(isObject);
     const stepIds = new Set<string>();
-    for (const step of edits.steps as Record<string, unknown>[]) {
+    for (const step of steps) {
       if (typeof step.stepId !== "string" || !isValidStepId(step.stepId))
         return { outcome: "invalid_field", code: "invalid-step-id", field: "steps" };
       if (stepIds.has(step.stepId))
         return { outcome: "invalid_field", code: "duplicate-step-id", field: "steps" };
       stepIds.add(step.stepId);
     }
-    edits.steps = (edits.steps as Record<string, unknown>[]).map((step) =>
+    edits.steps = steps.map((step) =>
       "image" in step ? { ...step, image: withoutProcessedAt(step.image) } : step,
     );
   }
@@ -166,7 +156,7 @@ const droppedImages = (before: Recipe, edits: Readonly<Record<string, unknown>>)
   if (slug === undefined) return [];
   const dropped = "coverImage" in edits && edits.coverImage === null ? [coverImageOf(slug)] : [];
   if (!Array.isArray(edits.steps)) return dropped;
-  const kept = new Set((edits.steps as RecipeStep[]).map((step) => step.stepId));
+  const kept = new Set(edits.steps.filter(isObject).map((step) => step.stepId));
   for (const step of before.steps ?? []) {
     if (typeof step.stepId === "string" && !kept.has(step.stepId))
       dropped.push(stepImageOf(slug, step.stepId));
@@ -188,7 +178,7 @@ const publishErrors = (recipe: Recipe): PublishErrors => {
   if (!Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0)
     errors.ingredients = "At least one ingredient is required";
 
-  const steps = Array.isArray(recipe.steps) ? recipe.steps : [];
+  const steps = recipe.steps ?? [];
   if (steps.length === 0) {
     errors.steps = "At least one step is required";
     return errors;

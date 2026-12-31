@@ -1,3 +1,4 @@
+import { isObject, unreachable } from "../guards";
 import { coverImageOf, processedKey, stepImageOf, type RecipeImage } from "./recipe-image";
 
 export type RecipeStatus = "draft" | "published";
@@ -11,7 +12,7 @@ export interface RecipeImageRef {
 
 export interface RecipeStep {
   readonly stepId?: string;
-  readonly image?: RecipeImageRef;
+  readonly image?: RecipeImageRef | null;
   readonly [attribute: string]: unknown;
 }
 
@@ -22,7 +23,7 @@ export interface Recipe {
   readonly authorId?: string;
   readonly ttl?: number;
   readonly tags: readonly string[];
-  readonly coverImage?: RecipeImageRef;
+  readonly coverImage?: RecipeImageRef | null;
   readonly steps?: readonly RecipeStep[];
   readonly uploadsLapseAt?: number;
   readonly [attribute: string]: unknown;
@@ -54,22 +55,28 @@ export type CommitResult =
   | { readonly committed: false; readonly reason: CommitFailure };
 
 export interface RecipePersistence {
-  getById(id: string): Promise<Recipe | undefined>;
-  findBySlug(slug: string): Promise<Recipe[]>;
-  queryByStatus(status: RecipeStatus): Promise<Recipe[]>;
-  queryByAuthor(authorId: string): Promise<Recipe[]>;
-  publishedTags(): Promise<string[][]>;
-  commit(id: string, change: RecipeChange, precondition: Precondition): Promise<CommitResult>;
-  deleteRow(id: string, precondition: Precondition): Promise<boolean>;
-  deleteImages(images: readonly RecipeImage[]): Promise<void>;
-  presignUpload(image: RecipeImage, expiresInSeconds: number): Promise<string>;
+  getById: (id: string) => Promise<Recipe | undefined>;
+  findBySlug: (slug: string) => Promise<Recipe[]>;
+  queryByStatus: (status: RecipeStatus) => Promise<Recipe[]>;
+  queryByAuthor: (authorId: string) => Promise<Recipe[]>;
+  publishedTags: () => Promise<string[][]>;
+  commit: (id: string, change: RecipeChange, precondition: Precondition) => Promise<CommitResult>;
+  deleteRow: (id: string, precondition: Precondition) => Promise<boolean>;
+  deleteImages: (images: readonly RecipeImage[]) => Promise<void>;
+  presignUpload: (image: RecipeImage, expiresInSeconds: number) => Promise<string>;
 }
 
 const isLiveRow = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
   row !== undefined && (typeof row.ttl !== "number" || row.ttl > nowSeconds);
 
-const numberMapOf = (value: unknown): Record<string, number> =>
-  (value as Record<string, number> | undefined) ?? {};
+export const numberMapOf = (value: unknown): Record<string, number> =>
+  isObject(value)
+    ? Object.fromEntries(
+        Object.entries(value).filter(
+          (entry): entry is [string, number] => typeof entry[1] === "number",
+        ),
+      )
+    : {};
 
 const isSlugLocked = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
   Object.keys(numberMapOf(row?.imageStatus)).length > 0 ||
@@ -95,6 +102,8 @@ export const holds = (precondition: Precondition, row: RecipeRow | undefined): b
         isAtSlug(row, precondition.nowSeconds, precondition.slug) &&
         !isSlugLocked(row, precondition.nowSeconds)
       );
+    default:
+      return unreachable(precondition);
   }
 };
 
@@ -138,43 +147,78 @@ export const commitFailure = (
     : "precondition_failed";
 };
 
+const stringsIn = (values: readonly unknown[]): string[] =>
+  values.filter((value) => typeof value === "string");
+
 export const tagsOf = (tags: unknown): string[] => {
-  if (tags instanceof Set) return Array.from(tags) as string[];
-  if (Array.isArray(tags)) return tags as string[];
-  if (tags && typeof tags === "object" && "wrapperName" in tags && "values" in tags) {
-    return (tags as { values: string[] }).values;
+  if (tags instanceof Set) return stringsIn(Array.from(tags));
+  if (Array.isArray(tags)) return stringsIn(tags);
+  if (isObject(tags) && "wrapperName" in tags && Array.isArray(tags.values)) {
+    return stringsIn(tags.values);
   }
   return [];
 };
 
+const imageRefOf = (value: unknown): RecipeImageRef | null | undefined => {
+  if (value === null) return null;
+  if (!isObject(value)) return undefined;
+  const { processedAt, ...rest } = value;
+  return typeof processedAt === "number" ? { ...rest, processedAt } : rest;
+};
+
+const withProcessedAt = (
+  image: RecipeImageRef | null | undefined,
+  processedAt: number | undefined,
+): RecipeImageRef | null | undefined =>
+  image && processedAt !== undefined ? { ...image, processedAt } : image;
+
+export const rowId = (row: RecipeRow): string => {
+  if (typeof row.id !== "string") throw new Error("A recipe row has no id");
+  return row.id;
+};
+
 export const recipeFromRow = (row: RecipeRow): Recipe => {
-  const { imageStatus, uploadsInProgress, ...rest } = row;
+  const {
+    id: _id,
+    slug,
+    status,
+    authorId,
+    ttl,
+    tags,
+    coverImage,
+    steps,
+    imageStatus,
+    uploadsInProgress,
+    ...rest
+  } = row;
   const processed = numberMapOf(imageStatus);
   const lapseTimes = Object.values(numberMapOf(uploadsInProgress));
-  const slug = typeof row.slug === "string" ? row.slug : undefined;
-  const coverImage = row.coverImage as RecipeImageRef | undefined;
+  const knownSlug = typeof slug === "string" ? slug : undefined;
+  const processedAtOf = (imageAt: (slug: string) => RecipeImage): number | undefined =>
+    knownSlug === undefined ? undefined : processed[processedKey(imageAt(knownSlug))];
 
-  const coverProcessedAt = slug ? processed[processedKey(coverImageOf(slug))] : undefined;
-
-  const steps = Array.isArray(row.steps)
-    ? (row.steps as RecipeStep[]).map((step) => {
-        if (!slug || typeof step.stepId !== "string" || !step.image) return step;
-        const processedAt = processed[processedKey(stepImageOf(slug, step.stepId))];
-        return processedAt !== undefined
-          ? { ...step, image: { ...step.image, processedAt } }
-          : step;
-      })
-    : row.steps;
+  const stepOf = ({ stepId, image, ...step }: Record<string, unknown>): RecipeStep => {
+    const processedAt =
+      typeof stepId === "string"
+        ? processedAtOf((recipeSlug) => stepImageOf(recipeSlug, stepId))
+        : undefined;
+    return {
+      ...step,
+      ...(typeof stepId === "string" ? { stepId } : {}),
+      ...(image === undefined ? {} : { image: withProcessedAt(imageRefOf(image), processedAt) }),
+    };
+  };
 
   return {
     ...rest,
-    id: row.id as string,
-    tags: tagsOf(row.tags),
-    coverImage:
-      coverImage && coverProcessedAt !== undefined
-        ? { ...coverImage, processedAt: coverProcessedAt }
-        : coverImage,
-    steps,
+    id: rowId(row),
+    ...(knownSlug === undefined ? {} : { slug: knownSlug }),
+    ...(status === "draft" || status === "published" ? { status } : {}),
+    ...(typeof authorId === "string" ? { authorId } : {}),
+    ...(typeof ttl === "number" ? { ttl } : {}),
+    tags: tagsOf(tags),
+    coverImage: withProcessedAt(imageRefOf(coverImage), processedAtOf(coverImageOf)),
+    steps: Array.isArray(steps) ? steps.filter(isObject).map(stepOf) : undefined,
     ...(lapseTimes.length > 0 ? { uploadsLapseAt: Math.max(...lapseTimes) } : {}),
-  } as Recipe;
+  };
 };

@@ -4,6 +4,7 @@ import {
   DynamoDBClient,
   type AttributeDefinition,
 } from "@aws-sdk/client-dynamodb";
+import { afterAll } from "@jest/globals";
 
 import {
   createDynamoRateLimiter,

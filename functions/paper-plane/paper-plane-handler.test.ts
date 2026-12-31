@@ -1,7 +1,9 @@
 import { CALM_CONDITIONS, deriveSilhouette, simulateFlight } from "@akli-dev/paper-plane";
+import { describe, expect, it, jest } from "@jest/globals";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 
-import { apiEvent } from "../api-event";
+import { apiEvent, jsonBody } from "../api-event";
+import { isObject } from "../guards";
 import type { StoredEntry } from "./paper-plane-entries";
 import { createInMemoryEntriesStore } from "./paper-plane-entries-memory";
 import { createPaperPlaneHandler } from "./paper-plane-handler";
@@ -74,8 +76,8 @@ const storedEntry = (
 /** A handler on the in-memory adapters, trusting only requests that carry the origin secret. */
 const setup = (entries: StoredEntry[] = []) => {
   const store = createInMemoryEntriesStore({ entries, newEntryId: () => ENTRY_ID });
-  const isFromCloudFront: OriginCheck = async (headers) =>
-    headers?.["x-origin-verify"] === ORIGIN_SECRET;
+  const isFromCloudFront: OriginCheck = (headers) =>
+    Promise.resolve(headers?.["x-origin-verify"] === ORIGIN_SECRET);
   const clock = { now: START };
   const handler = createPaperPlaneHandler({
     entries: store,
@@ -115,7 +117,17 @@ const renameEvent = (
 };
 
 const bodyOf = (result: APIGatewayProxyStructuredResultV2): Record<string, unknown> => {
-  return JSON.parse(result.body as string);
+  const body = jsonBody(result);
+  if (!isObject(body)) throw new Error("The response body is not a JSON object");
+  return body;
+};
+
+/** A Leaderboard page's Entries, each a JSON object, and its cursor as sent. */
+const pageOf = (result: APIGatewayProxyStructuredResultV2) => {
+  const { entries, nextCursor } = bodyOf(result);
+  if (!Array.isArray(entries) || !entries.every(isObject))
+    throw new Error("The page has no list of Entries");
+  return { entries, nextCursor };
 };
 
 const flown = simulateFlight(validDesign, validThrow, CALM_CONDITIONS).distance;
@@ -226,9 +238,11 @@ describe("Paper Plane Lambda handler", () => {
         );
       }
 
-      const stored = heights.map(
-        (_, n) => store.entries.get(storedEntry(n, 0).playerId)?.distance as number,
-      );
+      const stored = heights.map((_, n) => {
+        const entry = store.entries.get(storedEntry(n, 0).playerId);
+        if (!entry) throw new Error(`Throw ${n} stored no Entry`);
+        return entry.distance;
+      });
       expect(new Set(stored).size).toBe(3);
       // A shoulder-height release flies further than a crouch.
       expect(stored[1]).toBeGreaterThan(stored[0]);
@@ -528,10 +542,10 @@ describe("Paper Plane Lambda handler", () => {
         expect(++pages).toBeLessThanOrEqual(10);
         const result = await handler(listEvent(cursor));
         expect(result.statusCode).toBe(200);
-        const body = bodyOf(result) as { entries: Record<string, unknown>[]; nextCursor?: string };
-        expect(body.entries.length).toBeLessThanOrEqual(10);
-        seen.push(...body.entries);
-        cursor = body.nextCursor;
+        const { entries, nextCursor } = pageOf(result);
+        expect(entries.length).toBeLessThanOrEqual(10);
+        seen.push(...entries);
+        cursor = typeof nextCursor === "string" ? nextCursor : undefined;
       } while (cursor);
       return seen;
     };
@@ -543,7 +557,7 @@ describe("Paper Plane Lambda handler", () => {
       const result = await handler(listEvent());
 
       expect(result.statusCode).toBe(200);
-      const body = bodyOf(result) as { entries: Record<string, unknown>[]; nextCursor?: string };
+      const body = pageOf(result);
       expect(body.entries.map((e) => e.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       expect(body.entries[0]).toEqual({
         entryId: entries[0].entryId,
@@ -630,7 +644,7 @@ describe("Paper Plane Lambda handler", () => {
       const result = await handler(replayEvent(ENTRY_ID));
 
       expect(result.statusCode).toBe(200);
-      const body = bodyOf(result) as { flightPath: { x: number; y: number }[] };
+      const body = bodyOf(result);
       expect(body).toEqual({
         entryId: ENTRY_ID,
         displayName: "Ace Pilot",
@@ -638,8 +652,8 @@ describe("Paper Plane Lambda handler", () => {
         silhouette,
         flightPath: flight.path,
       });
-      expect(body.flightPath.length).toBeGreaterThan(30);
-      expect(body.flightPath[0]).toMatchObject({ t: 0, x: 0 });
+      expect(flight.path.length).toBeGreaterThan(30);
+      expect(flight.path[0]).toMatchObject({ t: 0, x: 0 });
       for (const field of [...PRIVATE_FIELDS, PLAYER_ID]) {
         expect(result.body).not.toContain(field);
       }

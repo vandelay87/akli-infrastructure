@@ -1,4 +1,4 @@
-import type { APIGatewayProxyEventV2 } from "aws-lambda";
+import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 
 export interface ApiEventClaims {
   sub: string;
@@ -66,7 +66,7 @@ export const apiEvent = ({
     ...(queryStringParameters ? { queryStringParameters } : {}),
     ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
   };
-  return event as APIGatewayProxyEventV2;
+  return event;
 };
 
 const flatClaims = ({ sub, email, name, groups }: ApiEventClaims): Record<string, string> => {
@@ -76,4 +76,10 @@ const flatClaims = ({ sub, email, name, groups }: ApiEventClaims): Record<string
     ...(name === undefined ? {} : { name }),
     ...(groups === undefined ? {} : { "cognito:groups": `[${groups.join(" ")}]` }),
   };
+};
+
+/** A response's body, parsed as JSON. Test support only. */
+export const jsonBody = (result: APIGatewayProxyStructuredResultV2): unknown => {
+  if (typeof result.body !== "string") throw new Error("The response has no body");
+  return JSON.parse(result.body);
 };

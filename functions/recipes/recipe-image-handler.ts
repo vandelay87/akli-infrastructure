@@ -2,6 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
+import { unreachable } from "../guards";
 import type { Routes } from "../http-handler";
 import { createHttpHandler, error, json, missingFields } from "../http-handler";
 import { isValidStepId, type Slot } from "./recipe-image";
@@ -46,6 +47,8 @@ export const createRecipeImageRoutes = (store: RecipeStore): Routes => {
             return error(404, "step-not-found", "The recipe has no step with this stepId.");
           case "conflict":
             return error(409, "conflict", "Recipe was modified by another request. Please retry.");
+          default:
+            return unreachable(result);
         }
       },
     },

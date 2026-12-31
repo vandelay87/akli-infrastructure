@@ -57,7 +57,7 @@ export const terraformTable = (path: string, resource: string) => {
     ttlAttribute: ttl && attribute(ttl, "attribute_name"),
     attributes: Object.fromEntries(
       nestedBlocks(table, "attribute").map((definition) => [
-        attribute(definition, "name"),
+        attribute(definition, "name") ?? "",
         attribute(definition, "type"),
       ]),
     ),
