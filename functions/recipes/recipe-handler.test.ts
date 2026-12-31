@@ -301,7 +301,7 @@ describe("PATCH /recipes/{id}", () => {
     it("returns 409 slug-locked when the precondition fails at commit", async () => {
       const persistence = createInMemoryRecipePersistence([recipeWithImages()]);
       const stale = createInMemoryRecipePersistence([plainRecipe()]);
-      const patch = setupWith({ ...persistence, getById: (id: string) => stale.getById(id) });
+      const patch = setupWith({ ...persistence, getById: stale.getById });
 
       expect(await patch({ slug: "lamb-shoulder-ragu" })).toEqual(
         expect.objectContaining({ statusCode: 409, body: SLUG_LOCKED }),
@@ -312,7 +312,7 @@ describe("PATCH /recipes/{id}", () => {
     it("returns 409 conflict when the slug changed underneath", async () => {
       const persistence = createInMemoryRecipePersistence([plainRecipe({ slug: "lamb-stew" })]);
       const stale = createInMemoryRecipePersistence([plainRecipe()]);
-      const patch = setupWith({ ...persistence, getById: (id: string) => stale.getById(id) });
+      const patch = setupWith({ ...persistence, getById: stale.getById });
 
       expect(await patch({ slug: "lamb-shoulder-ragu" })).toEqual(
         expect.objectContaining({

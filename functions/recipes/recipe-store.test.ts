@@ -612,7 +612,7 @@ describe("Recipe store edits", () => {
         const persistence = createInMemoryRecipePersistence([atCommit]);
         const stale = createInMemoryRecipePersistence([before]);
         return createRecipeStore({
-          persistence: { ...persistence, getById: (id: string) => stale.getById(id) },
+          persistence: { ...persistence, getById: stale.getById },
           clock: () => NOW,
         });
       };
@@ -714,7 +714,7 @@ describe("Recipe store edits", () => {
         withImages({ steps: [{ stepId: stepA, text: "Sear." }] }),
       ]);
       const store = createRecipeStore({
-        persistence: { ...persistence, getById: (id: string) => stale.getById(id) },
+        persistence: { ...persistence, getById: stale.getById },
         clock: () => NOW,
       });
 
@@ -820,7 +820,7 @@ describe("Recipe store image uploads", () => {
       const persistence = createInMemoryRecipePersistence([draft({ slug: "lamb-stew" })]);
       const stale = createInMemoryRecipePersistence([draft()]);
       const store = createRecipeStore({
-        persistence: { ...persistence, getById: (id: string) => stale.getById(id) },
+        persistence: { ...persistence, getById: stale.getById },
         clock: () => NOW,
       });
 

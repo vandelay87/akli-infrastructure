@@ -128,9 +128,8 @@ export const buildFunctions = async ({ outDir }: { outDir: string }): Promise<st
   return Promise.all(
     Object.entries(FUNCTIONS).map(async ([name, source]) => {
       const unbundled = source.nodeModules ?? [];
-      const files = unbundled
-        .map(packageFiles)
-        .reduce<Files>((all, more) => ({ ...all, ...more }), await bundle(source.entry, unbundled));
+      const files = await bundle(source.entry, unbundled);
+      for (const pkg of unbundled) Object.assign(files, packageFiles(pkg));
       const zipPath = path.join(outDir, `${name}.zip`);
       fs.writeFileSync(zipPath, zip(files));
       return zipPath;

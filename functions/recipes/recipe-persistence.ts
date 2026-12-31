@@ -55,15 +55,15 @@ export type CommitResult =
   | { readonly committed: false; readonly reason: CommitFailure };
 
 export interface RecipePersistence {
-  getById(id: string): Promise<Recipe | undefined>;
-  findBySlug(slug: string): Promise<Recipe[]>;
-  queryByStatus(status: RecipeStatus): Promise<Recipe[]>;
-  queryByAuthor(authorId: string): Promise<Recipe[]>;
-  publishedTags(): Promise<string[][]>;
-  commit(id: string, change: RecipeChange, precondition: Precondition): Promise<CommitResult>;
-  deleteRow(id: string, precondition: Precondition): Promise<boolean>;
-  deleteImages(images: readonly RecipeImage[]): Promise<void>;
-  presignUpload(image: RecipeImage, expiresInSeconds: number): Promise<string>;
+  getById: (id: string) => Promise<Recipe | undefined>;
+  findBySlug: (slug: string) => Promise<Recipe[]>;
+  queryByStatus: (status: RecipeStatus) => Promise<Recipe[]>;
+  queryByAuthor: (authorId: string) => Promise<Recipe[]>;
+  publishedTags: () => Promise<string[][]>;
+  commit: (id: string, change: RecipeChange, precondition: Precondition) => Promise<CommitResult>;
+  deleteRow: (id: string, precondition: Precondition) => Promise<boolean>;
+  deleteImages: (images: readonly RecipeImage[]) => Promise<void>;
+  presignUpload: (image: RecipeImage, expiresInSeconds: number) => Promise<string>;
 }
 
 const isLiveRow = (row: RecipeRow | undefined, nowSeconds: number): boolean =>
@@ -198,12 +198,13 @@ export const recipeFromRow = (row: RecipeRow): Recipe => {
     knownSlug === undefined ? undefined : processed[processedKey(imageAt(knownSlug))];
 
   const stepOf = ({ stepId, image, ...step }: Record<string, unknown>): RecipeStep => {
-    if (typeof stepId !== "string")
-      return image === undefined ? step : { ...step, image: imageRefOf(image) };
-    const processedAt = processedAtOf((recipeSlug) => stepImageOf(recipeSlug, stepId));
+    const processedAt =
+      typeof stepId === "string"
+        ? processedAtOf((recipeSlug) => stepImageOf(recipeSlug, stepId))
+        : undefined;
     return {
       ...step,
-      stepId,
+      ...(typeof stepId === "string" ? { stepId } : {}),
       ...(image === undefined ? {} : { image: withProcessedAt(imageRefOf(image), processedAt) }),
     };
   };

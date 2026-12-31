@@ -57,10 +57,10 @@ const numberOrNaN = (value: unknown): number => (typeof value === "number" ? val
 /** Only the fields a design has, so nothing else the client sent is stored. */
 const toDesign = (sent: Body): Design => ({
   wing: Array.isArray(sent.wing)
-    ? sent.wing.map((point: unknown) => ({
-        x: isObject(point) ? numberOrNaN(point.x) : Number.NaN,
-        y: isObject(point) ? numberOrNaN(point.y) : Number.NaN,
-      }))
+    ? sent.wing.map((point: unknown) => {
+        const { x, y } = isObject(point) ? point : {};
+        return { x: numberOrNaN(x), y: numberOrNaN(y) };
+      })
     : [],
   noseFolds: numberOrNaN(sent.noseFolds),
   elevatorBend: numberOrNaN(sent.elevatorBend),

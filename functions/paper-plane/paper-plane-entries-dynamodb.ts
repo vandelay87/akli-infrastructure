@@ -48,7 +48,7 @@ const { indexes } = ENTRIES_TABLE_SCHEMA;
 const wingSchema = z.array(z.object({ x: z.number(), y: z.number() }));
 const silhouetteSchema = z.object({ wing: wingSchema });
 
-const storedEntrySchema: z.ZodMiniType<StoredEntry> = z.object({
+const storedEntrySchema = z.object({
   playerId: z.string(),
   entryId: z.string(),
   board: z.string(),
@@ -65,21 +65,19 @@ const storedEntrySchema: z.ZodMiniType<StoredEntry> = z.object({
   simulationVersion: z.number(),
   createdAt: z.string(),
   updatedAt: z.string(),
-});
+}) satisfies z.ZodMiniType<StoredEntry>;
 
 /** What the by-distance index projects: its keys, the display name and the silhouette. */
-const rankedRowSchema: z.ZodMiniType<Omit<LeaderboardRow, "entryId">> = z.object({
-  playerId: z.string(),
-  distance: z.number(),
-  displayName: z.string(),
-  silhouette: silhouetteSchema,
-});
+const rankedRowSchema = z.pick(storedEntrySchema, {
+  playerId: true,
+  distance: true,
+  displayName: true,
+  silhouette: true,
+}) satisfies z.ZodMiniType<Omit<LeaderboardRow, "entryId">>;
 
-const entryIdRowSchema = z.object({ playerId: z.string(), entryId: z.string() });
-const playerIdRowSchema = z.object({ playerId: z.string() });
-
-const storedEntryOrUndefined = (item: unknown): StoredEntry | undefined =>
-  item === undefined ? undefined : storedEntrySchema.parse(item);
+const entryIdRowSchema = z.pick(storedEntrySchema, { playerId: true, entryId: true });
+const maybePlayerIdRowSchema = z.optional(z.pick(storedEntrySchema, { playerId: true }));
+const maybeStoredEntrySchema = z.optional(storedEntrySchema);
 
 export interface DynamoEntriesConfig {
   client: DynamoDBDocumentClient;
@@ -162,7 +160,7 @@ export const createDynamoEntriesStore = ({
 
     async getEntry(playerId) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: { playerId } }));
-      return storedEntryOrUndefined(result.Item);
+      return maybeStoredEntrySchema.parse(result.Item);
     },
 
     async rankOf(distance) {
@@ -228,8 +226,7 @@ export const createDynamoEntriesStore = ({
           Limit: 1,
         }),
       );
-      const [item] = result.Items ?? [];
-      return item === undefined ? undefined : playerIdRowSchema.parse(item).playerId;
+      return maybePlayerIdRowSchema.parse(result.Items?.[0])?.playerId;
     },
 
     async *allEntries() {
@@ -261,7 +258,7 @@ export const createDynamoEntriesStore = ({
       const result = await client.send(
         new DeleteCommand({ TableName: tableName, Key: { playerId }, ReturnValues: "ALL_OLD" }),
       );
-      return storedEntryOrUndefined(result.Attributes);
+      return maybeStoredEntrySchema.parse(result.Attributes);
     },
 
     rewriteRescored(seen, rescored) {
