@@ -16,17 +16,17 @@
   },
   "dependencies": {
     "@akli-dev/paper-plane": "0.3.0",
-    "@aws-sdk/client-secrets-manager": "^3.1196.0",
+    "@aws-sdk/client-secrets-manager": "^3.1197.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@akli-dev/oxlint-config": "^1.0.1",
-    "@aws-sdk/client-cognito-identity-provider": "^3.1196.0",
-    "@aws-sdk/client-dynamodb": "^3.1196.0",
-    "@aws-sdk/client-s3": "^3.1196.0",
-    "@aws-sdk/client-sts": "^3.1196.0",
-    "@aws-sdk/lib-dynamodb": "^3.1196.0",
-    "@aws-sdk/s3-request-presigner": "^3.1196.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1197.0",
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/client-sts": "^3.1197.0",
+    "@aws-sdk/lib-dynamodb": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "@aws-sdk/util-dynamodb": "^3.996.11",
     "@jest/globals": "^30.5.2",
     "@smithy/util-stream": "^4.8.2",
@@ -40,7 +40,7 @@
     "oxlint": "^1.100.0",
     "oxlint-tsgolint": "^7.1.2000",
     "sharp": "^0.35.5",
-    "ts-jest": "^29.4.15",
+    "ts-jest": "^29.4.16",
     "ts-node": "^10.9.2",
     "typescript": "~6.0.3"
   },
